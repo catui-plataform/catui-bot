@@ -49,6 +49,23 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
                 await HTTP(session, "credential").json(url)
         self.assertEqual(session.calls, [])
 
+    async def test_refused_token_still_reads_what_is_public(self):
+        class Refusing(Session):
+            def request(self, *args, **kwargs):
+                response = super().request(*args, **kwargs)
+                response.status = 401 if "Authorization" in kwargs["headers"] else 200
+                return response
+
+        session = Refusing()
+        api = HTTP(session, "expired-credential")
+        with self.assertLogs("catui", level="WARNING") as logs:
+            self.assertEqual(await api.json("https://api.github.com/repos/a/b/releases"), {})
+        self.assertNotIn("expired-credential", " ".join(logs.output))
+        self.assertEqual(len(session.calls), 2)
+        with self.assertRaises(RemoteError):
+            await api.json("https://api.github.com/repos/a/b/issues", method="POST", payload={})
+        self.assertEqual(len(session.calls), 3)
+
     async def test_openrouter_only_gets_its_own_key(self):
         session = Session()
         await HTTP(session, "github-unit-credential").json("https://openrouter.ai/api/v1/chat/completions",

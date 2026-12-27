@@ -1,6 +1,9 @@
 import json
+import logging
 from urllib.parse import urlsplit
 import aiohttp
+
+log = logging.getLogger("catui")
 
 
 class RemoteError(RuntimeError):
@@ -14,14 +17,24 @@ class HTTP:
         self.session, self.github_token = session, github_token
 
     async def json(self, url, *, method="GET", payload=None, headers=None):
+        try:
+            return await self._json(url, method, payload, headers, self.github_token)
+        except RemoteError as exc:
+            if exc.status != 401 or method != "GET" or not self.github_token or urlsplit(url).hostname != "api.github.com":
+                raise
+            # an expired token is refused even for what is public
+            log.warning("GitHub refused GITHUB_TOKEN; reading without it. Replace it on Square Cloud.")
+            return await self._json(url, method, payload, headers, "")
+
+    async def _json(self, url, method, payload, headers, github_token):
         host = urlsplit(url).hostname
         if urlsplit(url).scheme != "https" or host not in {"api.github.com", "git.eden-emu.dev", "openrouter.ai"}:
             raise RemoteError("Unapproved API host")
         request_headers = {"User-Agent": "catui-bot", "Accept": "application/json"}
         if host == "api.github.com":
             request_headers.update({"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-            if self.github_token:
-                request_headers["Authorization"] = "Bearer " + self.github_token
+            if github_token:
+                request_headers["Authorization"] = "Bearer " + github_token
         request_headers.update(headers or {})
         async with self.session.request(method, url, json=payload, headers=request_headers, allow_redirects=False,
                                         timeout=aiohttp.ClientTimeout(total=120 if host == "openrouter.ai" else 45)) as response:
