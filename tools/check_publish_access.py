@@ -14,5 +14,5 @@ if __name__ == "__main__":
     result = subprocess.run(["git", "-C", "store-repo", "push", "--dry-run", "origin", "HEAD:refs/heads/main"],
                             env=environment, capture_output=True, timeout=60)
     if result.returncode:
-        raise SystemExit("Store write access was denied. Grant the existing token access to CATui with Contents: Read and write. Nothing was changed.")
+        raise SystemExit("Store write access was denied. Grant the existing token access to catui-store with Contents: Read and write. Nothing was changed.")
     print("Store publishing access verified without changes")

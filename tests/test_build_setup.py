@@ -40,7 +40,7 @@ class BuildSetupTests(unittest.TestCase):
                 os.chdir(folder)
                 root = Path(folder)
                 store, work = root / "store", root / "core-work"
-                source = store / "store/cores/flycast/source"
+                source = store / "store/windows/x86_64/cores/flycast/source"
                 source.mkdir(parents=True)
                 (source / "upstream.json").write_text(json.dumps({
                     "changedFiles": [], "integrationDirectory": "shell/libretro"}))
@@ -110,7 +110,7 @@ class BuildSetupTests(unittest.TestCase):
                 root = Path(folder)
                 store = root / "store"
                 work = root / "core-work"
-                source = store / "store/cores/pcsx2/source"
+                source = store / "store/windows/x86_64/cores/pcsx2/source"
                 source.mkdir(parents=True)
                 vendor_files = [f"libretro/libretro-common/compat/compat_{i:02d}.c" for i in range(25)]
                 changed = vendor_files + ["libretro/modern_host.cpp", "libretro/modern_main.cpp", "pcsx2/CMakeLists.txt"]

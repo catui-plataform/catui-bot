@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: catui-plataform/CATui
+          repository: catui-plataform/catui-store
           ref: ${{ fromJSON(inputs.plan).store_head }}
           path: store-repo
           persist-credentials: false

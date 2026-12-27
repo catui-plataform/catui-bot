@@ -9,14 +9,14 @@ import sys
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from catui_bot.config import ROOT
+from catui_bot.config import ROOT, STORE_CORES
 from catui_bot.security import validate_plan
 
 
 def context_for(plan, store, directory):
     validate_plan(plan)
     registry = json.loads((ROOT / "config/cores.json").read_text())
-    source = store / "store/cores" / plan["core"] / "source"
+    source = store / STORE_CORES / plan["core"] / "source"
     metadata = json.loads((source / "upstream.json").read_text())
     if metadata["repository"] != registry[plan["core"]]["repository"]:
         raise ValueError("Unexpected source repository")

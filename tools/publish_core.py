@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catui_bot.config import STORE_CORES
 from catui_bot.security import verify
 from tools.build_core import inspect_package
 
@@ -42,7 +43,7 @@ def publish(plan, artifact, store, env):
         raise ValueError("Build receipt does not match approved request")
     if not {"native", "catui"} <= {e.get("layer") for e in receipt["runtime"].get("evidence", [])}:
         raise ValueError("Missing runtime validation layers")
-    core_dir = store / "store/cores" / plan["core"]
+    core_dir = store / STORE_CORES / plan["core"]
     manifest = json.loads((core_dir / "manifest.json").read_text())
     filename = manifest.get("filename", plan["core"] + "_libretro.dll")
     package = artifact / filename
@@ -77,9 +78,9 @@ def publish(plan, artifact, store, env):
     subprocess.run(["node", "store/build-catalog.mjs", "--check"], cwd=store, check=True, timeout=60)
     git("config", "user.name", "CATui Bot")
     git("config", "user.email", "catui-bot@users.noreply.github.com")
-    git("add", "--", f"store/cores/{plan['core']}", "store/catalog.json")
-    git("diff", "--cached", "--check", "--", f"store/cores/{plan['core']}/manifest.json",
-        f"store/cores/{plan['core']}/source/upstream.json", "store/catalog.json")
+    git("add", "--", f"{STORE_CORES}/{plan['core']}", "catalog.json", "store/catalog.json")
+    git("diff", "--cached", "--check", "--", f"{STORE_CORES}/{plan['core']}/manifest.json",
+        f"{STORE_CORES}/{plan['core']}/source/upstream.json", "catalog.json", "store/catalog.json")
     git("commit", "-m", f"Update {plan['core']} to {plan['version']}"[:72])
     # A concurrent store update fails instead of being overwritten. No release or tag.
     push_verified(git, plan["store_head"])

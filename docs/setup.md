@@ -39,7 +39,7 @@ Configure these variables:
 | `DISCORD_GUILD_ID` | Your Discord server (guild) ID |
 | `DISCORD_CHANNEL_ID` | Your private text channel ID |
 | `RELEASE_CHANNEL_ID` | CATui release announcement channel ID; defaults to `1461812248614928445` |
-| `GITHUB_TOKEN` | Fine-grained PAT scoped to `catui-bot` and `CATui`, Actions: Read and write, Contents: Read and write, Metadata: Read |
+| `GITHUB_TOKEN` | Fine-grained PAT scoped to `catui-bot` (Actions: Read and write) and `catui` (Issues: Read and write), Metadata: Read |
 | `APPROVAL_SIGNING_KEY` | Random string with at least 32 characters; must match the Actions secret |
 | `DEEPSEEK_API_KEY` | Key from your DeepSeek account; optional if starting without chat |
 | `CORE_UPDATES_ENABLED` | `false` during initial verification |
@@ -53,7 +53,7 @@ Release summaries use your DeepSeek API key and are cached per release descripti
 
 After a code deployment, Square resumes a failed update only if its existing owner approval is still valid, the store revision is unchanged and the failed run used an older runner revision. It resubmits that exact approved plan once; completed runs from the previous dispatch are ignored while GitHub registers the new one. Cancelled updates are not resumed. The bot does not repeatedly redispatch failures against identical runner code.
 
-The release watcher checks `catui-plataform/CATui` every five minutes. It uses the release description published on GitHub as its source, skips drafts and prereleases, and posts each new published release once. On first startup with a new state database, the current latest release becomes the baseline and is not reposted. The announcement channel must be a text channel in `DISCORD_GUILD_ID` where the bot can send messages.
+The release watcher checks `catui-plataform/catui` every five minutes. The announcement is laid out from the release description on GitHub, without AI, so the same notes always give the same message. Drafts and prereleases are skipped, and each tag is posted once, even if the release is published again. With a new state database, the existing releases become the baseline and are not posted; use `/release` to post one by hand. The announcement channel must be a text channel in `DISCORD_GUILD_ID` where the bot can view, send messages, embed links and read the message history.
 
 Preserve the `data/` folder when updating deployments and take private SQLite backups when the application is stopped. It stores the core watchlist, proposals, approvals, and cached summaries. Do not launch a second instance sharing the same database state.
 

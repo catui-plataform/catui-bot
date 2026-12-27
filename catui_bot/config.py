@@ -3,14 +3,19 @@ import os
 from pathlib import Path
 import re
 ROOT = Path(__file__).resolve().parents[1]
-STORE_REPO = "catui-plataform/CATui"
+CATUI_REPO = "catui-plataform/catui"
+STORE_REPO = "catui-plataform/catui-store"
+STORE_CORES = "store/windows/x86_64/cores"
+# when CATUI_REPO was created again; issue numbers from before belong to the old one
+CATUI_REPO_SINCE = 1798233079
 BOT_REPO = "catui-plataform/catui-bot"
 CORE_IDS = ("pcsx2", "eden", "rpcs3", "shadps4", "ppsspp", "cemu", "flycast")
 CORE_NAMES = {"pcsx2": "PCSX2", "eden": "Eden", "rpcs3": "RPCS3", "shadps4": "shadPS4",
               "ppsspp": "PPSSPP", "cemu": "Cemu", "flycast": "Flycast"}
 DEFAULT_ISSUES_CHANNEL_ID = 1460650067139756165
 DEFAULT_RELEASE_CHANNEL_ID = 1461812248614928445
-DEFAULT_ISSUES_REPO = "catui-plataform/CATui"
+DEFAULT_ISSUES_REPO = CATUI_REPO
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 DEEPSEEK_MODEL = "deepseek-flash"
 
 

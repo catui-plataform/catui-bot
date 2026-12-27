@@ -16,10 +16,10 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             store, artifact = root / "store", root / "artifact"
-            core_dir = store / "store/cores/pcsx2"
+            core_dir = store / "store/windows/x86_64/cores/pcsx2"
             core_dir.mkdir(parents=True)
             (core_dir / "source").mkdir()
-            other = store / "store/cores/eden/eden.dll"
+            other = store / "store/windows/x86_64/cores/eden/eden.dll"
             other.parent.mkdir()
             other.write_bytes(b"untouched")
             manifest = {"filename": "pcsx2.dll"}

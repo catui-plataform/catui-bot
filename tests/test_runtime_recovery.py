@@ -107,7 +107,7 @@ class RuntimeRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             work, store = root / "core-work", root / "store"
-            metadata = store / "store/cores/eden/source/upstream.json"
+            metadata = store / "store/windows/x86_64/cores/eden/source/upstream.json"
             metadata.parent.mkdir(parents=True)
             paths = ["src/common.cpp", "src/eden_libretro/libretro_core.cpp", "src/eden_libretro/environment.cpp"]
             metadata.write_text(json.dumps({"changedFiles": paths, "integrationDirectory": "src/eden_libretro"}))

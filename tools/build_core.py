@@ -14,7 +14,7 @@ import traceback
 import zipfile
 import struct
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from catui_bot.config import ROOT
+from catui_bot.config import ROOT, STORE_CORES
 from catui_bot.security import validate_plan
 from tools.repair import MAX_SOURCE, propose_repair
 from tools.source_snapshot import snapshot
@@ -205,7 +205,7 @@ def build(plan, store, work, output):
     validate_plan(plan)
     registry = json.loads((ROOT / "config/cores.json").read_text())
     core = plan["core"]
-    core_dir = store / "store/cores" / core
+    core_dir = store / STORE_CORES / core
     source = core_dir / "source"
     metadata = json.loads((source / "upstream.json").read_text())
     recipe = load_recipe(core, source)
@@ -420,7 +420,7 @@ def build(plan, store, work, output):
 
 
 def failure_context(plan, store, work, review=None, stage="build", error=""):
-    source = store / "store/cores" / plan["core"] / "source"
+    source = store / STORE_CORES / plan["core"] / "source"
     metadata = json.loads((source / "upstream.json").read_text())
     log_path = Path("attempt.log") if stage in {"compile", "abi", "validation"} and Path("attempt.log").exists() else Path("build.log")
     log = log_path.read_text(encoding="utf-8", errors="replace")[-30000:] if log_path.exists() else "Build failed before compiler output"

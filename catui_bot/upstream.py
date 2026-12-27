@@ -3,19 +3,9 @@ import json
 import re
 import time
 from urllib.parse import quote
-from .config import BOT_REPO, CORE_IDS, ROOT, STORE_REPO
+from .config import BOT_REPO, CATUI_REPO, CORE_IDS, ROOT, STORE_REPO
 from .http import RemoteError
-
-
-CANONICAL_GITHUB_LABELS = [
-    {"name": "catui", "color": "5319e7", "description": "CATui frontend, UI, menus, themes and settings"},
-    {"name": "core", "color": "006b75", "description": "Emulator cores and libretro integration"},
-    {"name": "cores", "color": "006b75", "description": "Emulator cores and libretro integration"},
-    {"name": "seamless", "color": "0e8a16", "description": "Seamless runtime and execution"},
-    {"name": "compat", "color": "fbca04", "description": "Game compatibility and ROM loading"},
-    {"name": "bug", "color": "d73a4a", "description": "Something isn't working"},
-    {"name": "enhancement", "color": "a2eeef", "description": "New feature or request"},
-]
+from .release_notes import release_url
 
 
 class Upstream:
@@ -83,7 +73,7 @@ class Upstream:
         for value in (base, target):
             if not re.fullmatch(r"[a-f0-9]{40}", value):
                 raise ValueError("Expected commit SHA")
-        data = await self.http.json(f"{self.registry[core]['api']}/compare/{base}...{target}")
+        data = await self.http.json(f"{self.registry[core]['api']}/compare/{base}...{target}?per_page=40")
         return {"status": data.get("status", "ahead" if data.get("commits") else "identical"),
                 "ahead_by": data.get("ahead_by"), "behind_by": data.get("behind_by"),
                 "commits": [{"sha": c["sha"][:12], "subject": c["commit"]["message"].splitlines()[0][:300]} for c in data.get("commits", [])[:40]],
@@ -187,14 +177,6 @@ class Upstream:
 
         return "Dispatching workflow to runner"
 
-    async def ensure_canonical_labels(self, repo):
-        for lbl in CANONICAL_GITHUB_LABELS:
-            url = f"https://api.github.com/repos/{repo}/labels"
-            try:
-                await self.http.json(url, method="POST", payload=lbl)
-            except Exception:
-                pass
-
     async def create_issue(self, repo, title, body, labels=None):
         url = f"https://api.github.com/repos/{repo}/issues"
         payload = {"title": title, "body": body}
@@ -287,25 +269,26 @@ class Upstream:
 
     async def catui_release(self, tag=None):
         if tag:
-            url = f"https://api.github.com/repos/{STORE_REPO}/releases/tags/{quote(tag, safe='')}"
+            url = f"https://api.github.com/repos/{CATUI_REPO}/releases/tags/{quote(tag, safe='')}"
         else:
-            url = f"https://api.github.com/repos/{STORE_REPO}/releases/latest"
+            url = f"https://api.github.com/repos/{CATUI_REPO}/releases/latest"
         try:
             data = await self.http.json(url)
         except RemoteError as exc:
             if exc.status == 404:
                 return None
             raise
+        tag = str(data.get("tag_name") or "")
         return {
-            "tag": str(data.get("tag_name") or ""),
-            "name": str(data.get("name") or data.get("tag_name") or ""),
+            "tag": tag,
+            "name": str(data.get("name") or tag),
             "body": str(data.get("body") or ""),
-            "url": str(data.get("html_url") or ""),
+            "url": release_url(tag),
             "published_at": str(data.get("published_at") or "")
         }
 
     async def catui_releases(self):
-        data = await self.http.json(f"https://api.github.com/repos/{STORE_REPO}/releases?per_page=100")
+        data = await self.http.json(f"https://api.github.com/repos/{CATUI_REPO}/releases?per_page=100")
         if not isinstance(data, list):
             raise ValueError("GitHub returned an invalid release list")
         releases = []
@@ -325,7 +308,7 @@ class Upstream:
                 "tag": tag,
                 "name": str(item.get("name") or tag)[:200],
                 "body": str(item.get("body") or "")[:12000],
-                "url": f"https://github.com/{STORE_REPO}/releases/tag/{quote(tag, safe='')}",
+                "url": release_url(tag),
                 "published_at": published_at,
             })
         return releases

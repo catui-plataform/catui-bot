@@ -2,7 +2,7 @@ import os
 import sqlite3
 import time
 import json
-from .config import CORE_IDS
+from .config import CATUI_REPO, CATUI_REPO_SINCE, CORE_IDS
 from .security import canonical
 
 
@@ -23,9 +23,9 @@ class State:
             stage TEXT NOT NULL DEFAULT '', reported_stage TEXT NOT NULL DEFAULT '',
             stage_pct INTEGER NOT NULL DEFAULT 0);
           CREATE TABLE IF NOT EXISTS release_summaries(core TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT NOT NULL);
-          CREATE TABLE IF NOT EXISTS release_announcements(
-            repository TEXT PRIMARY KEY, release_id INTEGER NOT NULL,
-            published_at TEXT NOT NULL, tag TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS announced_releases(
+            repository TEXT NOT NULL, tag TEXT NOT NULL, announced INTEGER NOT NULL,
+            PRIMARY KEY(repository, tag));
           CREATE TABLE IF NOT EXISTS admins(user_id INTEGER PRIMARY KEY, added_at INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS thread_issues(
             thread_id INTEGER PRIMARY KEY,
@@ -49,6 +49,7 @@ class State:
         with self.db:
             self.db.executemany("INSERT OR IGNORE INTO watch VALUES (?, 1)", [(x,) for x in CORE_IDS])
             self.db.execute("UPDATE jobs SET status='uncertain' WHERE status='dispatching'")
+            self.db.execute("DELETE FROM thread_issues WHERE lower(repo)=? AND created_at<?", (CATUI_REPO, CATUI_REPO_SINCE))
 
     def admins(self):
         return {int(r["user_id"]) for r in self.db.execute("SELECT user_id FROM admins")}
@@ -115,9 +116,6 @@ class State:
         row = self.db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         return dict(row) if row else None
 
-    def seen(self, core, sha):
-        return self.latest_for(core, sha) is not None
-
     def latest_for(self, core, sha):
         row = self.db.execute("SELECT * FROM jobs WHERE core=? AND sha=? AND status NOT IN ('stale','expired') ORDER BY created DESC, rowid DESC LIMIT 1", (core, sha)).fetchone()
         return dict(row) if row else None
@@ -151,19 +149,13 @@ class State:
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO release_summaries VALUES (?,?,?)", (core, revision, json.dumps(data)))
 
-    def release_announcement_cursor(self, repository):
-        row = self.db.execute(
-            "SELECT release_id, published_at, tag FROM release_announcements WHERE repository=?",
-            (repository,)
-        ).fetchone()
-        return dict(row) if row else None
+    def announced_releases(self, repository):
+        return {row["tag"] for row in self.db.execute("SELECT tag FROM announced_releases WHERE repository=?", (repository,))}
 
-    def save_release_announcement_cursor(self, repository, release_id, published_at, tag):
+    def mark_announced(self, repository, *tags):
         with self.db:
-            self.db.execute(
-                "INSERT OR REPLACE INTO release_announcements(repository, release_id, published_at, tag) VALUES (?,?,?,?)",
-                (repository, int(release_id), str(published_at), str(tag))
-            )
+            self.db.executemany("INSERT OR IGNORE INTO announced_releases VALUES (?,?,?)",
+                                [(repository, tag.lower(), int(time.time())) for tag in tags])
 
     def expire(self):
         for job in self.jobs("pending"):

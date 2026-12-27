@@ -2,7 +2,7 @@
 
 ## Sources
 
-Each core in the store repository has `store/cores/<id>/source/`:
+Each core in the store repository has `store/windows/x86_64/cores/<id>/source/`:
 
 - `upstream.json`: upstream repository, baseline commit, and integration files.
 - `integration.patch`: patches applied on top of the baseline, including new files.
@@ -33,7 +33,7 @@ In `catui-bot`, configure:
 
 Create the **`core-publish` environment**, restricted to the `main` branch, and add:
 
-- `STORE_PUBLISH_TOKEN`: fine-grained PAT scoped to `catui-plataform/CATui`, with Contents: Read and write, and Metadata: Read. The existing runtime PAT can be used if it also has these permissions; copy its value to this environment secret.
+- `STORE_PUBLISH_TOKEN`: fine-grained PAT scoped to `catui-plataform/catui-store`, with Contents: Read and write, and Metadata: Read. The existing runtime PAT can be used if it also has these permissions; copy its value to this environment secret.
 
 ## Windows Dependencies
 

@@ -30,6 +30,6 @@ class HTTP:
             body = bytearray()
             async for chunk in response.content.iter_chunked(65536):
                 body.extend(chunk)
-                if len(body) > 2 * 1024 * 1024:
+                if len(body) > 4 * 1024 * 1024:
                     raise RemoteError("API response exceeds limit")
             return json.loads(body) if body else {}

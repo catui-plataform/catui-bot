@@ -46,7 +46,7 @@ class IntegrationReviewTests(unittest.TestCase):
         from tools.review_core import context_for
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            source = root / "store/cores/pcsx2/source"
+            source = root / "store/windows/x86_64/cores/pcsx2/source"
             (source / "integration").mkdir(parents=True)
             (source / "upstream.json").write_text(json.dumps({
                 "repository": "https://github.com/PCSX2/pcsx2.git",

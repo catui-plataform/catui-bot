@@ -2,20 +2,20 @@ import asyncio
 import json
 from pathlib import Path
 import tempfile
-import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
 from catui_bot.config import Config, DEFAULT_ISSUES_CHANNEL_ID, DEFAULT_ISSUES_REPO
-from catui_bot.llm import Assistant, strip_emojis, sanitize_labels, normalize_release_announcement
+from catui_bot.llm import Assistant
+from catui_bot.release_notes import strip_emojis
 from catui_bot.upstream import Upstream
 from catui_bot.service import Service
 from catui_bot.state import State
 from catui_bot.http import RemoteError
-from catui_bot.discord_app import Bot, OwnerTree, extract_message_ids, parse_message_inputs, find_existing_issue_in_thread
+from catui_bot.discord_app import Bot, extract_message_ids, parse_message_inputs, find_existing_issue_in_thread
 
 
 class IssueAndReleaseLLMTests(unittest.TestCase):
@@ -51,20 +51,6 @@ class IssueAndReleaseLLMTests(unittest.TestCase):
         self.assertEqual(cleaned, "Bug with audio!  Crashes on start")
         self.assertEqual(strip_emojis(""), "")
         self.assertEqual(strip_emojis(None), "")
-
-    def test_sanitize_labels(self):
-        labels = ["🐛 Bug", "✨ Enhancement", "UI/UX", "audio_settings", "invalid!@#label"]
-        cleaned = sanitize_labels(labels)
-        self.assertIn("bug", cleaned)
-        self.assertIn("enhancement", cleaned)
-        self.assertIn("uiux", cleaned)
-        self.assertIn("audio_settings", cleaned)
-        self.assertIn("invalidlabel", cleaned)
-        self.assertNotIn("🐛 Bug", cleaned)
-
-        # Empty fallback
-        self.assertEqual(sanitize_labels([]), ["bug"])
-        self.assertEqual(sanitize_labels(None), ["bug"])
 
     def test_canonicalize_labels(self):
         from catui_bot.llm import canonicalize_labels
@@ -134,134 +120,6 @@ class IssueAndReleaseLLMTests(unittest.TestCase):
         self.assertIn("![controller.jpg](https://cdn.discord.com/controller.jpg)", issue["body"])
         self.assertIn("[log.txt](https://cdn.discord.com/log.txt)", issue["body"])
         self.assertEqual(issue["labels"], ["bug"])
-
-    def test_fallback_release(self):
-        body = """A new update for CATui Build ZERO is here, bringing visual improvements.
-
-### What's new
-• **Focus Customization:** Change the focus highlight color across the interface.
-• **SteamDB:** Added as a new source for CATui Artwork.
-
-Build ZERO is currently exclusive to Windows for closed testing.
-Expect bugs and unfinished features. Feedback is welcome!
-
-Website: https://catui.xyz/"""
-        formatted = Assistant.fallback_release("build-zero(0.1.1)", "build-zero (0.1.1)", body)
-        self.assertIn("```yaml", formatted)
-        self.assertIn("# CATUI | BUILD-ZERO (0.1.1)", formatted)
-        self.assertIn("# WHAT'S NEW", formatted)
-        self.assertIn("- Focus Customization: Change the focus highlight color across the interface;", formatted)
-        self.assertIn("- SteamDB: Added as a new source for CATui Artwork;", formatted)
-        self.assertIn("# RELEASE INFO", formatted)
-        self.assertIn("Build ZERO is currently exclusive to Windows for closed testing.", formatted)
-        self.assertIn("```", formatted)
-        self.assertNotIn("Links:", formatted)
-        self.assertNotIn("**Links:**", formatted)
-        self.assertEqual(formatted.count("https://catui.xyz/"), 1)
-        self.assertIn("**Website:** https://catui.xyz/", formatted)
-        self.assertIn("**Release:** https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.1.1)", formatted)
-
-    def test_fallback_release_with_asset_credits_and_rich_sections(self):
-        body = """A new update for CATui Build ZERO is here, featuring a complete Settings redesign, visual improvements and bug fixes.
-
-### What's new
-
-• **Settings Redesign:** Completely rebuilt with a vertical layout, new icons, unique menu styles and improved navigation. Includes SVG controller and keyboard previews, country flags for languages, improved CATui Customs media artwork settings, and reorganized sections with updated names, such as Externals becoming Integrations.
-• **Reactive Topbar:** The Windows topbar now dynamically adapts to the interface colors.
-• **Library:** Fixed theme issues affecting List View.
-• **Game Display:** Replaced Small and Larger modes with Rounded, alongside Fit and Fill. Rounded now supports custom scaling through the in game Dock's Quick Menu.
-• **Controller Navigation:** Reduced controller input sensitivity when navigating the CATui interface.
-• **Icons:** Fixed saving inconsistencies and improved handling of conflicting icons and database entries.
-• **Loading:** Added a new loading animation based on the CATui logo.
-• **Dreamcast:** Improved ROM search filters and detection.
-• **General:** Various bug fixes, visual refinements and stability improvements.
-
-### RetroAchievements Status
-
-RetroAchievements support remains experimental and has not been officially validated in any CATui release yet. The integration uses game memory data to evaluate achievement conditions, but has not undergone official validation, so bugs and compatibility issues are still expected.
-
-### Asset Credits
-
-SVG controller and keyboard assets used in the Settings previews are sourced from these projects:
-
-• **Keyboard Assets:** https://github.com/RebeccaRGB/keyboards
-• **Gamepad Assets:** https://github.com/AL2009man/Gamepad-Asset-Pack
-
-**Build ZERO is currently exclusive to Windows for closed testing.** Some issues, including database conflicts, may still occur. Feedback and bug reports are always welcome!
-
-Website: https://catui.xyz/
-
-<img width="1258" height="742" alt="image" src="https://github.com/user-attachments/assets/6811c1dd-034f-41a9-947a-1b61240df986" />"""
-
-        formatted = Assistant.fallback_release(
-            "0.1.1",
-            "BUILD ZERO (0.1.1)",
-            body,
-            release_url="https://github.com/catui-plataform/CATui/releases/tag/v0.1.1"
-        )
-        self.assertIn("```yaml", formatted)
-        self.assertIn("# CATUI | BUILD ZERO (0.1.1)", formatted)
-        self.assertIn("# WHAT'S NEW", formatted)
-        self.assertIn("- Settings Redesign: Completely rebuilt with a vertical layout", formatted)
-        self.assertIn("# RETROACHIEVEMENTS STATUS", formatted)
-        self.assertIn("RetroAchievements support remains experimental", formatted)
-        self.assertIn("# RELEASE INFO", formatted)
-        self.assertIn("Build ZERO is currently exclusive to Windows for closed testing.", formatted)
-        self.assertIn("```", formatted)
-        # Check credits outside the block, one url per line
-        self.assertIn(
-            "**Credits:**\nhttps://github.com/RebeccaRGB/keyboards\nhttps://github.com/AL2009man/Gamepad-Asset-Pack",
-            formatted
-        )
-        self.assertNotIn("Links:", formatted)
-        self.assertNotIn("**Links:**", formatted)
-        self.assertEqual(formatted.count("https://catui.xyz/"), 1)
-        self.assertIn("**Website:** https://catui.xyz/", formatted)
-        self.assertIn("**Release:** https://github.com/catui-plataform/CATui/releases/tag/v0.1.1", formatted)
-        # Verify no images or emojis
-        self.assertNotIn("<img", formatted)
-        self.assertNotIn("user-attachments", formatted)
-
-    def test_normalize_release_announcement_removes_redundant_links_and_duplicate_website(self):
-        raw = """```yaml
-# CATUI | BUILD ZERO (0.3.0)
-
-A new update for CATui Build ZERO is here.
-
-# WHAT'S NEW
-- General: Bug fixes and improvements;
-```
-Links:
-https://catui.xyz/
-
-Website: https://catui.xyz/
-Release: https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.3.0)"""
-
-        normalized = normalize_release_announcement(raw)
-        self.assertNotIn("Links:", normalized)
-        self.assertNotIn("**Links:**", normalized)
-        self.assertEqual(normalized.count("https://catui.xyz/"), 1)
-        self.assertIn("**Website:** https://catui.xyz/", normalized)
-        self.assertIn("**Release:** https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.3.0)", normalized)
-
-    def test_normalize_release_announcement_with_markdown_links_in_yaml(self):
-        raw = """```yaml
-# CATUI | BUILD ZERO (0.3.0)
-
-Check our [Website](https://catui.xyz/) and [Guide](https://wiki.example.com/guide).
-```
-**Website:** https://catui.xyz/
-**Release:** https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.3.0)"""
-
-        normalized = normalize_release_announcement(raw)
-        self.assertNotIn("[Website]", normalized)
-        self.assertNotIn("[Guide]", normalized)
-        self.assertNotIn("Links:", normalized)
-        self.assertNotIn("**Links:**", normalized)
-        self.assertEqual(normalized.count("https://catui.xyz/"), 1)
-        self.assertIn("https://wiki.example.com/guide", normalized)
-        self.assertIn("**Website:** https://catui.xyz/", normalized)
-        self.assertIn("**Release:** https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.3.0)", normalized)
 
 
 class IssueAndReleaseAsyncTests(unittest.IsolatedAsyncioTestCase):
@@ -426,26 +284,6 @@ class IssueAndReleaseAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("    #arthie", result["body"])
         self.assertNotIn("@arthie", result["body"])
 
-    async def test_assistant_format_release_with_llm(self):
-        expected_announcement = """```yaml
-# CATUI | BUILD ZERO (0.1.1)
-
-A new update for CATui Build ZERO is here.
-
-# WHAT'S NEW
-- Focus: Improved;
-
-# RELEASE INFO
-Closed testing on Windows.
-```
-**Website:** https://catui.xyz/
-**Release:** https://github.com/catui-plataform/CATui/releases/tag/0.1.1"""
-        self.http.json = AsyncMock(return_value={
-            "choices": [{"message": {"content": expected_announcement}}]
-        })
-        result = await self.assistant.format_release("0.1.1", "BUILD ZERO (0.1.1)", "raw body", release_url="https://github.com/catui-plataform/CATui/releases/tag/0.1.1")
-        self.assertEqual(result, expected_announcement)
-
     async def test_upstream_create_issue_and_retry_on_422(self):
         call_count = 0
         async def mock_json(url, method="GET", payload=None, headers=None):
@@ -453,12 +291,12 @@ Closed testing on Windows.
             call_count += 1
             if call_count == 1:
                 raise RemoteError("Unprocessable Entity", status=422)
-            return {"html_url": "https://github.com/catui-plataform/CATui/issues/42", "number": 42, "labels": []}
+            return {"html_url": "https://github.com/catui-plataform/catui/issues/42", "number": 42, "labels": []}
 
         self.http.json = AsyncMock(side_effect=mock_json)
-        issue = await self.upstream.create_issue("catui-plataform/CATui", "Test Issue", "Body text", labels=["custom-label"])
+        issue = await self.upstream.create_issue("catui-plataform/catui", "Test Issue", "Body text", labels=["custom-label"])
         self.assertEqual(issue["number"], 42)
-        self.assertEqual(issue["url"], "https://github.com/catui-plataform/CATui/issues/42")
+        self.assertEqual(issue["url"], "https://github.com/catui-plataform/catui/issues/42")
         self.assertEqual(call_count, 2)
 
     async def test_upstream_catui_release(self):
@@ -466,7 +304,7 @@ Closed testing on Windows.
             "tag_name": "build-zero(0.1.1)",
             "name": "build-zero (0.1.1)",
             "body": "Changelog content",
-            "html_url": "https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.1.1)",
+            "html_url": "https://github.com/catui-plataform/catui/releases/tag/build-zero(0.1.1)",
             "published_at": "2026-10-15T00:00:00Z"
         })
         release = await self.upstream.catui_release()
@@ -478,7 +316,7 @@ Closed testing on Windows.
             "tag_name": "build-zero(0.1.1)",
             "name": "build-zero (0.1.1)",
             "body": "• **Feature:** Added new feature.",
-            "html_url": "https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.1.1)",
+            "html_url": "https://github.com/catui-plataform/catui/releases/tag/build-zero(0.1.1)",
             "published_at": "2026-10-15T00:00:00Z"
         })
         res = await self.service.get_release_announcement()
@@ -487,7 +325,7 @@ Closed testing on Windows.
         self.assertIn("# CATUI | BUILD-ZERO (0.1.1)", res["announcement"])
         self.assertIn("- Feature: Added new feature;", res["announcement"])
         self.assertIn("**Website:** https://catui.xyz/", res["announcement"])
-        self.assertIn("**Release:** https://github.com/catui-plataform/CATui/releases/tag/build-zero(0.1.1)", res["announcement"])
+        self.assertIn("**Release:** https://github.com/catui-plataform/catui/releases/tag/build-zero%280.1.1%29", res["announcement"])
 
     async def test_upstream_delete_issue_graphql_and_fallback(self):
         # 1. Successful GraphQL deletion
@@ -497,7 +335,7 @@ Closed testing on Windows.
             return {"node_id": "I_kwDO123456", "number": 77}
 
         self.http.json = AsyncMock(side_effect=mock_json_success)
-        res1 = await self.upstream.delete_issue("catui-plataform/CATui", 77)
+        res1 = await self.upstream.delete_issue("catui-plataform/catui", 77)
         self.assertTrue(res1["deleted"])
         self.assertEqual(res1["method"], "graphql")
 
@@ -510,24 +348,24 @@ Closed testing on Windows.
             return {"node_id": "I_kwDO789", "number": 78}
 
         self.http.json = AsyncMock(side_effect=mock_json_err)
-        res2 = await self.upstream.delete_issue("catui-plataform/CATui", 78)
+        res2 = await self.upstream.delete_issue("catui-plataform/catui", 78)
         self.assertTrue(res2["deleted"])
         self.assertEqual(res2["method"], "closed_not_planned")
 
         # 3. Graceful handling if issue is already 404
         self.http.json = AsyncMock(side_effect=RemoteError("Not Found", status=404))
-        res3 = await self.upstream.delete_issue("catui-plataform/CATui", 79)
+        res3 = await self.upstream.delete_issue("catui-plataform/catui", 79)
         self.assertTrue(res3["deleted"])
         self.assertEqual(res3["method"], "already_deleted")
 
     async def test_service_delete_github_issue(self):
         self.upstream.delete_issue = AsyncMock(return_value={"deleted": True, "method": "graphql"})
-        self.state.save_thread_issue(888999, "catui-plataform/CATui", 42, "https://github.com/catui-plataform/CATui/issues/42")
+        self.state.save_thread_issue(888999, "catui-plataform/catui", 42, "https://github.com/catui-plataform/catui/issues/42")
 
         res = await self.service.delete_github_issue(thread_id=888999)
         self.assertTrue(res["deleted"])
         self.assertEqual(res["number"], 42)
-        self.upstream.delete_issue.assert_awaited_once_with("catui-plataform/CATui", 42)
+        self.upstream.delete_issue.assert_awaited_once_with("catui-plataform/catui", 42)
         # Verify thread mapping is deleted from state
         self.assertIsNone(self.state.get_thread_issue(888999))
 
@@ -538,7 +376,7 @@ Closed testing on Windows.
             "labels": ["bug", "ui"]
         })
         self.upstream.create_issue = AsyncMock(return_value={
-            "url": "https://github.com/catui-plataform/CATui/issues/99",
+            "url": "https://github.com/catui-plataform/catui/issues/99",
             "number": 99,
             "labels": ["bug", "ui"]
         })
@@ -547,7 +385,7 @@ Closed testing on Windows.
             starter={"author": "User123", "content": "Raw starter text", "is_admin": False, "images": [], "files": []}
         )
         self.assertEqual(res["number"], 99)
-        self.assertEqual(res["repo"], "catui-plataform/CATui")
+        self.assertEqual(res["repo"], "catui-plataform/catui")
         self.assertEqual(res["labels"], ["bug", "ui"])
 
     async def test_service_sync_github_issue_updates_existing_and_force_new(self):
@@ -557,12 +395,12 @@ Closed testing on Windows.
             "labels": ["bug"]
         })
         self.upstream.create_issue = AsyncMock(return_value={
-            "url": "https://github.com/catui-plataform/CATui/issues/101",
+            "url": "https://github.com/catui-plataform/catui/issues/101",
             "number": 101,
             "labels": ["bug"]
         })
         self.upstream.update_issue = AsyncMock(return_value={
-            "url": "https://github.com/catui-plataform/CATui/issues/101",
+            "url": "https://github.com/catui-plataform/catui/issues/101",
             "number": 101,
             "labels": ["bug", "ui"]
         })
@@ -598,7 +436,7 @@ Closed testing on Windows.
         # 3. Running with new=True (or force_new=True) creates a brand new issue
         self.upstream.create_issue.reset_mock()
         self.upstream.create_issue.return_value = {
-            "url": "https://github.com/catui-plataform/CATui/issues/102",
+            "url": "https://github.com/catui-plataform/catui/issues/102",
             "number": 102,
             "labels": ["bug"]
         }
@@ -616,7 +454,7 @@ Closed testing on Windows.
         self.upstream.update_issue.side_effect = RemoteError("Gone", status=410)
         self.upstream.create_issue.reset_mock()
         self.upstream.create_issue.return_value = {
-            "url": "https://github.com/catui-plataform/CATui/issues/103",
+            "url": "https://github.com/catui-plataform/catui/issues/103",
             "number": 103,
             "labels": ["bug"]
         }
@@ -635,7 +473,7 @@ Closed testing on Windows.
         self.upstream.update_issue.reset_mock()
         self.upstream.update_issue.side_effect = None
         self.upstream.update_issue.return_value = {
-            "url": "https://github.com/catui-plataform/CATui/issues/103",
+            "url": "https://github.com/catui-plataform/catui/issues/103",
             "number": 103,
             "labels": ["bug", "ui"]
         }
@@ -649,7 +487,7 @@ Closed testing on Windows.
         )
         self.assertEqual(solved_res["action"], "solved")
         self.upstream.update_issue.assert_awaited_once_with(
-            repo="catui-plataform/CATui",
+            repo="catui-plataform/catui",
             issue_number=103,
             title="Updated Title",
             body="Updated Body with Extra Notes",
@@ -687,7 +525,7 @@ Closed testing on Windows.
         # 7. Running with reopen=True reopens the issue on GitHub
         self.upstream.update_issue.reset_mock()
         self.upstream.update_issue.return_value = {
-            "url": "https://github.com/catui-plataform/CATui/issues/103",
+            "url": "https://github.com/catui-plataform/catui/issues/103",
             "number": 103,
             "labels": ["bug", "ui"]
         }
@@ -700,7 +538,7 @@ Closed testing on Windows.
         )
         self.assertEqual(reopened_res["action"], "reopened")
         self.upstream.update_issue.assert_awaited_once_with(
-            repo="catui-plataform/CATui",
+            repo="catui-plataform/catui",
             issue_number=103,
             title="Bug Report",
             body="Body",
@@ -827,11 +665,11 @@ Closed testing on Windows.
             )
 
             bot.service.create_github_issue = AsyncMock(return_value={
-                "repo": "catui-plataform/CATui",
+                "repo": "catui-plataform/catui",
                 "title": "Crash in PCSX2",
                 "body": "Fixed",
                 "labels": ["core"],
-                "url": "https://github.com/catui-plataform/CATui/issues/999",
+                "url": "https://github.com/catui-plataform/catui/issues/999",
                 "number": 999,
                 "action": "solved"
             })
@@ -858,11 +696,11 @@ Closed testing on Windows.
             # 2. Running with solved=False reopens the issue, removes solved tag, unlocks and unarchives thread
             bot.service.create_github_issue.reset_mock()
             bot.service.create_github_issue.return_value = {
-                "repo": "catui-plataform/CATui",
+                "repo": "catui-plataform/catui",
                 "title": "Crash in PCSX2",
                 "body": "Reopened",
                 "labels": ["core"],
-                "url": "https://github.com/catui-plataform/CATui/issues/999",
+                "url": "https://github.com/catui-plataform/catui/issues/999",
                 "number": 999,
                 "action": "reopened"
             }
@@ -879,10 +717,16 @@ Closed testing on Windows.
             await cmd.callback(interaction, message="cleanup", new=False, solved=None, delete=True)
             bot.service.delete_github_issue.assert_awaited_once_with(
                 thread_id=555666777,
-                repo="catui-plataform/CATui",
+                repo="catui-plataform/catui",
                 issue_number=None
             )
             target.delete.assert_awaited_once()
+
+            # 4. The thread stays when GitHub refuses to delete the issue
+            bot.service.delete_github_issue = AsyncMock(side_effect=RemoteError("forbidden", 403))
+            target.delete.reset_mock()
+            await cmd.callback(interaction, message="cleanup", new=False, solved=None, delete=True)
+            target.delete.assert_not_awaited()
         finally:
             if hasattr(bot, "session") and not bot.session.closed:
                 await bot.session.close()
@@ -967,7 +811,7 @@ Closed testing on Windows.
             embeds=[
                 SimpleNamespace(
                     title="GitHub Issue #88 (Updated)",
-                    url="https://github.com/catui-plataform/CATui/issues/88",
+                    url="https://github.com/catui-plataform/catui/issues/88",
                     description="Issue details"
                 )
             ],
@@ -975,31 +819,31 @@ Closed testing on Windows.
             content=""
         )
         thread1 = SimpleNamespace(history=lambda limit=50: MockHistory([msg_embed]))
-        found1 = await find_existing_issue_in_thread(thread1, "catui-plataform/CATui")
+        found1 = await find_existing_issue_in_thread(thread1, "catui-plataform/catui")
         self.assertIsNotNone(found1)
         self.assertEqual(found1["issue_number"], 88)
-        self.assertEqual(found1["repo"], "catui-plataform/CATui")
+        self.assertEqual(found1["repo"], "catui-plataform/catui")
 
         # 2. Thread with component button URL
-        btn = SimpleNamespace(url="https://github.com/catui-plataform/CATui/issues/99")
+        btn = SimpleNamespace(url="https://github.com/catui-plataform/catui/issues/99")
         comp = SimpleNamespace(children=[btn])
         msg_comp = SimpleNamespace(embeds=[], components=[comp], content="")
         thread2 = SimpleNamespace(history=lambda limit=50: MockHistory([msg_comp]))
-        found2 = await find_existing_issue_in_thread(thread2, "catui-plataform/CATui")
+        found2 = await find_existing_issue_in_thread(thread2, "catui-plataform/catui")
         self.assertIsNotNone(found2)
         self.assertEqual(found2["issue_number"], 99)
 
         # 3. Thread with message content link
-        msg_content = SimpleNamespace(embeds=[], components=[], content="Tracked at https://github.com/catui-plataform/CATui/issues/105")
+        msg_content = SimpleNamespace(embeds=[], components=[], content="Tracked at https://github.com/catui-plataform/catui/issues/105")
         thread3 = SimpleNamespace(history=lambda limit=50: MockHistory([msg_content]))
-        found3 = await find_existing_issue_in_thread(thread3, "catui-plataform/CATui")
+        found3 = await find_existing_issue_in_thread(thread3, "catui-plataform/catui")
         self.assertIsNotNone(found3)
         self.assertEqual(found3["issue_number"], 105)
 
         # 4. Thread with no links returns None
         msg_empty = SimpleNamespace(embeds=[], components=[], content="Just random chat")
         thread4 = SimpleNamespace(history=lambda limit=50: MockHistory([msg_empty]))
-        found4 = await find_existing_issue_in_thread(thread4, "catui-plataform/CATui")
+        found4 = await find_existing_issue_in_thread(thread4, "catui-plataform/catui")
         self.assertIsNone(found4)
 
 

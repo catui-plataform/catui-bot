@@ -147,7 +147,7 @@ class RecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             store, work = root / "store", root / "core-work"
-            source = store / "store/cores/eden/source"
+            source = store / "store/windows/x86_64/cores/eden/source"
             source.mkdir(parents=True)
             paths = ["old.cpp", "CMakeLists.txt", "src/CMakeLists.txt", "src/eden_libretro/CMakeLists.txt"]
             (source / "upstream.json").write_text(json.dumps({

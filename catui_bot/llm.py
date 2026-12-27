@@ -2,7 +2,9 @@ import asyncio
 import json
 import logging
 import re
+from .config import IMAGE_EXTS
 from .http import RemoteError
+from .release_notes import strip_emojis
 from .security import safe_text
 
 log = logging.getLogger("catui")
@@ -16,161 +18,6 @@ AI_ERRORS = {
     "empty_response": "DeepSeek returned no summary. Try again shortly.",
     "provider_error": "DeepSeek could not complete this request. Check the bot log for the HTTP status.",
 }
-
-EMOJI_PATTERN = re.compile(
-    "["
-    "\U0001F600-\U0001F64F"  # emoticons
-    "\U0001F300-\U0001F5FF"  # symbols & pictographs
-    "\U0001F680-\U0001F6FF"  # transport & map symbols
-    "\U0001F1E0-\U0001F1FF"  # flags
-    "\U00002702-\U000027B0"
-    "\U000024C2-\U0001F251"
-    "\U0001F900-\U0001F9FF"  # supplemental symbols
-    "\U0001FA70-\U0001FAFF"  # symbols and pictographs extended-a
-    "\U00002600-\U000026FF"  # misc symbols
-    "\U00002300-\U000023FF"  # misc technical
-    "]+",
-    flags=re.UNICODE
-)
-
-
-def strip_emojis(text):
-    if not text:
-        return ""
-    return EMOJI_PATTERN.sub("", str(text)).strip()
-
-
-def normalize_release_announcement(content):
-    """Keep release links clickable and space top-level What's New entries."""
-    content = strip_emojis(content or "").strip()
-    opening = content.find("```yaml")
-    if opening < 0:
-        return content
-    body_start = opening + len("```yaml")
-    if content[body_start:body_start + 1] == "\n":
-        body_start += 1
-    closing = content.find("```", body_start)
-    if closing < 0:
-        return content
-
-    yaml_body = content[body_start:closing]
-    external_urls = []
-
-    def remember_url(url):
-        cleaned = url.rstrip("*.,;:")
-        if cleaned and cleaned not in external_urls:
-            external_urls.append(cleaned)
-        return cleaned
-
-    def unwrap_markdown_link(match):
-        remember_url(match.group(2))
-        return match.group(1)
-
-    yaml_body = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", unwrap_markdown_link, yaml_body)
-
-    def remove_plain_url(match):
-        raw = match.group(0)
-        cleaned = remember_url(raw)
-        return raw[len(cleaned):]
-
-    yaml_body = re.sub(r"https?://[^\s<>]+", remove_plain_url, yaml_body)
-    yaml_lines = [re.sub(r"[ \t]{2,}", " ", line).rstrip() for line in yaml_body.splitlines()]
-    spaced_lines = []
-    in_whats_new = False
-    previous_nonempty = ""
-    for line in yaml_lines:
-        heading = re.match(r"^\s*#\s*(.+)$", line)
-        if heading:
-            in_whats_new = heading.group(1).strip().upper() == "WHAT'S NEW"
-        if (in_whats_new and line.startswith("- ") and previous_nonempty.startswith("-")
-                and spaced_lines and spaced_lines[-1].strip()):
-            spaced_lines.append("")
-        spaced_lines.append(line)
-        if line.strip():
-            previous_nonempty = line.strip()
-
-    yaml_text = "```yaml\n" + "\n".join(spaced_lines).strip() + "\n```"
-    raw_footer = content[closing + 3:].strip()
-
-    credit_urls = []
-    other_urls = []
-    website_url = None
-    release_url = None
-    in_credits = False
-
-    for line in raw_footer.splitlines():
-        trimmed = line.strip()
-        if not trimmed:
-            continue
-        lower = trimmed.lower()
-        if re.match(r"^\*{0,2}credits:\*{0,2}$", lower):
-            in_credits = True
-            continue
-        if re.match(r"^\*{0,2}links:\*{0,2}$", lower):
-            in_credits = False
-            continue
-
-        m_web = re.match(r"^\*{0,2}website:\*{0,2}\s*(https?://\S+)", trimmed, re.IGNORECASE)
-        if m_web:
-            in_credits = False
-            website_url = m_web.group(1).rstrip("*.,;:")
-            continue
-
-        m_rel = re.match(r"^\*{0,2}release:\*{0,2}\s*(https?://\S+)", trimmed, re.IGNORECASE)
-        if m_rel:
-            in_credits = False
-            release_url = m_rel.group(1).rstrip("*.,;:")
-            continue
-
-        found_urls = re.findall(r"https?://\S+", trimmed)
-        if in_credits:
-            for u in found_urls:
-                u_clean = u.rstrip("*.,;:")
-                if "catui.xyz" not in u_clean and u_clean not in credit_urls:
-                    credit_urls.append(u_clean)
-        else:
-            for u in found_urls:
-                u_clean = u.rstrip("*.,;:")
-                if "catui.xyz" in u_clean:
-                    if not website_url:
-                        website_url = u_clean
-                elif release_url and u_clean == release_url:
-                    continue
-                elif u_clean not in other_urls and u_clean not in credit_urls:
-                    other_urls.append(u_clean)
-
-    for u in external_urls:
-        if "catui.xyz" in u:
-            if not website_url:
-                website_url = u
-            continue
-        if release_url and u == release_url:
-            continue
-        if u not in credit_urls and u not in other_urls:
-            other_urls.append(u)
-
-    footer_parts = []
-    if credit_urls:
-        footer_parts.append("**Credits:**\n" + "\n".join(credit_urls) + "\n")
-    if other_urls:
-        footer_parts.append("\n".join(other_urls) + "\n")
-
-    link_lines = []
-    if website_url:
-        link_lines.append(f"**Website:** {website_url}")
-    elif "catui.xyz" in raw_footer or "https://catui.xyz/" in content:
-        link_lines.append("**Website:** https://catui.xyz/")
-    if release_url:
-        link_lines.append(f"**Release:** {release_url}")
-
-    if link_lines:
-        footer_parts.append("\n".join(link_lines))
-
-    if not footer_parts:
-        return yaml_text
-
-    return yaml_text + "\n" + "\n".join(footer_parts)
-
 
 CANONICAL_LABELS = ("catui", "core", "cores", "seamless", "compat", "bug", "enhancement")
 
@@ -220,20 +67,6 @@ LABEL_MAPPINGS = {
     "suggestion": "enhancement",
     "improvement": "enhancement",
 }
-
-
-def sanitize_labels(labels):
-    if not isinstance(labels, (list, tuple)):
-        return ["bug"]
-    cleaned = []
-    for l in labels:
-        if not isinstance(l, str):
-            continue
-        no_emoji = strip_emojis(l).lower().strip()
-        tag = re.sub(r"[^a-z0-9\-_]+", "", no_emoji)
-        if tag and tag not in cleaned:
-            cleaned.append(tag[:50])
-    return cleaned if cleaned else ["bug"]
 
 
 def canonicalize_labels(labels, thread_tags=None):
@@ -314,6 +147,19 @@ def clean_summary_text(text):
     return " ".join(kept_sentences).strip()
 
 
+def split_attachments(attachments):
+    """Attachments as (images, files), each a list of {"filename", "url"}."""
+    images, files = [], []
+    for item in attachments or []:
+        if isinstance(item, dict):
+            name, url = item.get("filename", "Attachment"), item.get("url", "")
+        else:
+            url = str(item)
+            name = url.split("/")[-1].split("?")[0] or "Attachment"
+        (images if name.lower().endswith(IMAGE_EXTS) else files).append({"filename": name, "url": url})
+    return images, files
+
+
 def build_issue_body(summary=None, details=None, extra_messages=None, attachments=None, description=None, starter=None, reporter=None):
     author_clean = None
     if isinstance(starter, dict) and starter.get("author"):
@@ -371,18 +217,9 @@ def build_issue_body(summary=None, details=None, extra_messages=None, attachment
             for f in em.get("files", []):
                 all_files.append(f)
 
-    if attachments:
-        for a in attachments:
-            if isinstance(a, dict):
-                fn = a.get("filename", "Attachment")
-                u = a.get("url", "")
-            else:
-                fn = str(a).split("/")[-1].split("?")[0] or "Attachment"
-                u = str(a)
-            if any(fn.lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")):
-                all_imgs.append({"filename": fn, "url": u})
-            else:
-                all_files.append({"filename": fn, "url": u})
+    images, files = split_attachments(attachments)
+    all_imgs += images
+    all_files += files
 
     if user_quotes:
         body_parts.extend(["", "## User Reports & Comments", *user_quotes])
@@ -463,20 +300,12 @@ def build_update_comment(description=None, extra_messages=None, attachments=None
                     fn = strip_emojis(f.get("filename", "File"))
                     media_lines.append(f"- [{fn}]({u})")
 
-    if attachments:
-        for a in attachments:
-            if isinstance(a, dict):
-                fn = strip_emojis(a.get("filename", "Attachment"))
-                u = a.get("url", "")
-            else:
-                fn = str(a).split("/")[-1].split("?")[0] or "Attachment"
-                u = str(a)
-            if u and u not in seen_urls:
-                seen_urls.add(u)
-                if any(fn.lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")):
-                    media_lines.append(f"![{fn}]({u})")
-                else:
-                    media_lines.append(f"- [{fn}]({u})")
+    images, files = split_attachments(attachments)
+    for mark, group in (("!", images), ("- ", files)):
+        for item in group:
+            if item["url"] and item["url"] not in seen_urls:
+                seen_urls.add(item["url"])
+                media_lines.append(f"{mark}[{strip_emojis(item['filename'])}]({item['url']})")
 
     if quotes:
         comment_parts.append("**New Comments:**\n" + "\n".join(quotes))
@@ -573,7 +402,7 @@ class Assistant:
     async def format_issue(self, thread_title, starter, extra_messages=None, reporter=None, attachments=None, description=None, is_update=False, solved=False, reopen=False, thread_tags=None):
         if is_update:
             system = (
-                "You are an expert GitHub issue assistant for CATui (a modern emulator frontend built in Godot).\n"
+                "You are an expert GitHub issue assistant for CATui (a retro gaming library with built-in emulation).\n"
                 "A maintainer is updating an existing GitHub issue with new notes or observations.\n"
                 "RULES:\n"
                 "1. Output MUST be valid JSON with keys: 'body', 'labels'.\n"
@@ -583,7 +412,7 @@ class Assistant:
             )
         else:
             system = (
-                "You are an expert GitHub issue organizer for CATui (a modern emulator frontend built in Godot).\n"
+                "You are an expert GitHub issue organizer for CATui (a retro gaming library with built-in emulation).\n"
                 "Convert this Discord report into a concise technical summary and reproduction details.\n"
                 "RULES:\n"
                 "1. Output MUST be valid JSON with keys: 'title', 'summary', 'details', 'labels'.\n"
@@ -601,45 +430,18 @@ class Assistant:
                 "   DO NOT invent any other tags. Strictly NO emojis.\n"
                 "6. Output ONLY raw JSON, without markdown code fences or conversational filler."
             )
+        images, files = split_attachments(attachments)
         if isinstance(starter, dict):
             starter_data = dict(starter)
-            cur_imgs = list(starter_data.get("images") or [])
-            cur_files = list(starter_data.get("files") or [])
-            if attachments:
-                for a in attachments:
-                    if isinstance(a, dict):
-                        fn = a.get("filename", "Attachment")
-                        u = a.get("url", "")
-                    else:
-                        fn = str(a).split("/")[-1].split("?")[0] or "Attachment"
-                        u = str(a)
-                    if any(fn.lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")):
-                        cur_imgs.append({"filename": fn, "url": u})
-                    else:
-                        cur_files.append({"filename": fn, "url": u})
-            starter_data["images"] = cur_imgs
-            starter_data["files"] = cur_files
+            starter_data["images"] = list(starter_data.get("images") or []) + images
+            starter_data["files"] = list(starter_data.get("files") or []) + files
         else:
-            starter_imgs = []
-            starter_files = []
-            if attachments:
-                for a in attachments:
-                    if isinstance(a, dict):
-                        fn = a.get("filename", "Attachment")
-                        u = a.get("url", "")
-                    else:
-                        fn = str(a).split("/")[-1].split("?")[0] or "Attachment"
-                        u = str(a)
-                    if any(fn.lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")):
-                        starter_imgs.append({"filename": fn, "url": u})
-                    else:
-                        starter_files.append({"filename": fn, "url": u})
             starter_data = {
                 "author": strip_emojis(reporter) if reporter else "User",
                 "is_admin": False,
                 "content": strip_emojis(starter),
-                "images": starter_imgs,
-                "files": starter_files
+                "images": images,
+                "files": files
             }
         payload_data = {
             "thread_title": strip_emojis(thread_title),
@@ -733,177 +535,3 @@ class Assistant:
         if is_update:
             res["comment"] = build_update_comment(description, extra_messages, attachments, solved=solved, reopen=reopen)
         return res
-
-    async def format_release(self, tag_name, release_name, release_body, release_url=""):
-        target_url = release_url or (
-            f"https://github.com/catui-plataform/CATui/releases/tag/{tag_name}"
-            if tag_name
-            else "https://github.com/catui-plataform/CATui/releases"
-        )
-        system = (
-            "You are the release announcer assistant for CATui.\n"
-            "Format the provided release notes into the exact Discord announcement template.\n"
-            "RULES:\n"
-            "1. Base the announcement strictly on the provided release notes. DO NOT invent, hallucinate, or omit features, bug fixes, or platforms mentioned in the source text.\n"
-            "2. Preserve all authored descriptions and technical details in WHAT'S NEW. Do NOT summarize, cut, or compress items.\n"
-            "   Treat the release body as the only source of truth. Never infer, fill gaps, add generic claims, or create missing sections/items. Include a section only when its content exists in the source.\n"
-            "3. Strictly ZERO emojis anywhere in the text. Strip or omit all emojis.\n"
-            "4. Strictly omit all images (no <img ...> HTML tags, no ![alt](url) markdown images).\n"
-            "5. Structure:\n"
-            "   Inside ```yaml block:\n"
-            "   - Header: # CATUI | [BUILD NAME / VERSION IN UPPERCASE]\n"
-            "   - The introductory sentence from the release notes.\n"
-            "   - # WHAT'S NEW\n"
-            "     Include this section only when the source contains changes. Each bullet point MUST be: '- Category: Full detailed description;'\n"
-            "     End each bullet point with a semicolon (;).\n"
-            "     Leave one blank line between each bullet point.\n"
-            "   - If other technical or status sections exist (e.g. RetroAchievements Status, Release Info), include them as uppercase headers (e.g. # RETROACHIEVEMENTS STATUS, # RELEASE INFO) with their full text.\n"
-            "   Close the ``` code block.\n"
-            "6. Outside the ``` code block:\n"
-            "   - No URL may appear inside the YAML block. Keep all URLs outside the block.\n"
-            "   - If there are asset/project credits in the release notes, output:\n"
-            "     **Credits:**\n"
-            "     Followed by each credit URL on its own line directly below it (no names, categories, or bullet marks, just the bare URL on each line).\n"
-            "     Then a blank line.\n"
-            "   - Put any other external URLs found in the release notes as bare clickable URLs, one per line (do NOT repeat https://catui.xyz/ or the release URL).\n"
-            "   - End with:\n"
-            "     **Website:** https://catui.xyz/\n"
-            "     **Release:** " + target_url + "\n"
-            "   - Do NOT output a Links: heading or repeat the website URL.\n"
-            "7. Output ONLY the formatted markdown text starting with ```yaml. No conversational commentary."
-        )
-        payload_data = {
-            "tag": tag_name,
-            "name": release_name,
-            "body": (release_body or "")[:12000],
-            "release_url": target_url
-        }
-        try:
-            content = await self.request_raw(system, json.dumps(payload_data), 1600)
-            content = strip_emojis(content.strip())
-            content = re.sub(r"<img[^>]*>", "", content, flags=re.IGNORECASE)
-            content = re.sub(r"!\[.*?\]\(.*?\)", "", content)
-            if "```yaml" in content and "https://catui.xyz/" in content:
-                start_idx = content.find("```yaml")
-                return normalize_release_announcement(content[start_idx:].strip())
-        except Exception as exc:
-            log.warning("DeepSeek release formatting failed, using fallback: %s", type(exc).__name__)
-
-        return normalize_release_announcement(
-            self.fallback_release(tag_name, release_name, release_body, release_url=target_url)
-        )
-
-    @staticmethod
-    def fallback_release(tag_name, release_name, release_body, release_url=""):
-        raw_name = release_name or tag_name or "BUILD ZERO"
-        title_upper = raw_name.strip().upper()
-        target_url = release_url or (
-            f"https://github.com/catui-plataform/CATui/releases/tag/{tag_name}"
-            if tag_name
-            else "https://github.com/catui-plataform/CATui/releases"
-        )
-
-        clean = strip_emojis(release_body or "")
-        clean = re.sub(r"<img[^>]*>", "", clean, flags=re.IGNORECASE)
-        clean = re.sub(r"!\[.*?\]\(.*?\)", "", clean)
-
-        lines = [line.strip() for line in clean.splitlines()]
-        intro_lines = []
-        intro = ""
-        items = []
-        other_sections = {}  # header -> [lines]
-        credit_urls = []
-        release_urls = []
-        release_info_lines = []
-
-        current_header = None
-
-        for line in lines:
-            if not line:
-                continue
-
-            # Check markdown heading
-            header_match = re.match(r"^#{1,6}\s*(.+)$", line)
-            if header_match:
-                hdr_raw = header_match.group(1).strip()
-                hdr_clean = re.sub(r"^\*+|\*+$", "", hdr_raw).strip().upper()
-                current_header = hdr_clean
-                if "CREDIT" not in current_header and "WHAT" not in current_header:
-                    if current_header not in other_sections:
-                        other_sections[current_header] = []
-                continue
-
-            # Keep authored website/download links outside the YAML block.
-            if line.lower().startswith("website:") or line.lower().startswith("download:"):
-                for url in re.findall(r"https?://[^\s\)\>]+", line):
-                    cleaned_url = url.rstrip("*.,;:")
-                    if cleaned_url and "catui.xyz" not in cleaned_url and cleaned_url != target_url and cleaned_url not in release_urls:
-                        release_urls.append(cleaned_url)
-                continue
-
-            # Credit section extraction
-            if current_header and "CREDIT" in current_header:
-                if any(k in line.lower() for k in ("exclusive", "closed testing", "feedback", "bugs")):
-                    info_clean = line.replace("**", "").replace("*", "").strip()
-                    if info_clean not in release_info_lines:
-                        release_info_lines.append(info_clean)
-                else:
-                    found_urls = re.findall(r"https?://[^\s\)\>]+", line)
-                    for u in found_urls:
-                        u_clean = u.rstrip(".,;")
-                        if "catui.xyz" not in u_clean and u_clean not in credit_urls:
-                            credit_urls.append(u_clean)
-                continue
-
-            # Release info lines detection
-            if any(k in line.lower() for k in ("exclusive to windows", "closed testing", "feedback and bug reports", "feedback is welcome")):
-                info_clean = line.replace("**", "").replace("*", "").strip()
-                if info_clean not in release_info_lines:
-                    release_info_lines.append(info_clean)
-                continue
-
-            # Preserve text in explicit sections as authored.
-            if current_header and current_header in other_sections:
-                other_sections[current_header].append(line)
-                continue
-
-            # What's new bullet points
-            cleaned_bullet = re.sub(r"^[•\-\*]\s*", "", line).strip()
-            if line.startswith(("•", "-", "*")) or (current_header and "WHAT" in current_header and ":" in line):
-                cleaned_bullet = re.sub(r"^\*\*(.*?)\*\*", r"\1", cleaned_bullet)
-                cleaned_bullet = re.sub(r"\*\*:", ":", cleaned_bullet).strip()
-                if not cleaned_bullet.endswith(";"):
-                    cleaned_bullet = cleaned_bullet.rstrip(".") + ";"
-                items.append(f"- {cleaned_bullet}")
-                continue
-
-            # Pre-heading introductory text
-            if not current_header:
-                intro_lines.append(line)
-
-        intro = "\n".join(intro_lines).strip()
-
-        yaml_parts = [f"# CATUI | {title_upper}"]
-        if intro:
-            yaml_parts.append(intro)
-        if items:
-            yaml_parts.append("# WHAT'S NEW\n" + "\n\n".join(items))
-
-        for sec_name, sec_lines in other_sections.items():
-            if sec_lines:
-                sec_text = "\n".join(sec_lines)
-                yaml_parts.append(f"# {sec_name}\n{sec_text}")
-
-        if release_info_lines:
-            yaml_parts.append("# RELEASE INFO\n" + "\n".join(release_info_lines))
-
-        yaml_block = "```yaml\n" + "\n\n".join(yaml_parts) + "\n```"
-
-        footer_parts = []
-        if credit_urls:
-            footer_parts.append("**Credits:**\n" + "\n".join(credit_urls) + "\n")
-        if release_urls:
-            footer_parts.append("\n".join(release_urls) + "\n")
-        footer_parts.append(f"**Website:** https://catui.xyz/\n**Release:** {target_url}")
-
-        return yaml_block + "\n" + "\n".join(footer_parts)

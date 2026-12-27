@@ -9,9 +9,10 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import tasks
-from .config import Config, CORE_IDS, CORE_NAMES
+from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
+from .release_notes import MESSAGE_LIMIT, format_release, mentions_release
 from .security import authorized, safe_text
 from .service import Service
 from .state import State
@@ -108,64 +109,25 @@ def card(title, body, color=0x5865F2):
     return embed
 
 
-def split_release_announcement(content, limit=1900):
-    if len(content) <= limit:
-        return [content]
-    opening = content.find("```yaml\n")
-    closing = content.find("\n```", opening + 7) if opening >= 0 else -1
-    if opening < 0 or closing < 0:
-        return [content[i:i + limit] for i in range(0, len(content), limit)]
-
-    yaml_body = content[opening + len("```yaml\n"):closing]
-    footer = content[closing + 4:].strip()
-    chunks = []
-    current = []
-    for line in yaml_body.splitlines():
-        candidate = "\n".join(current + [line])
-        if current and len("```yaml\n" + candidate + "\n```") > limit:
-            chunks.append("```yaml\n" + "\n".join(current) + "\n```")
-            current = [line]
-        else:
-            current.append(line)
-    if current:
-        chunks.append("```yaml\n" + "\n".join(current) + "\n```")
-
-    if footer:
-        footer_chunks = []
-        current = []
-        for line in footer.splitlines():
-            candidate = "\n".join(current + [line])
-            if current and len(candidate) > limit:
-                footer_chunks.append("\n".join(current))
-                current = [line]
-            else:
-                current.append(line)
-        if current:
-            footer_chunks.append("\n".join(current))
-        chunks.extend(footer_chunks)
-    return chunks
+def announcement_message(content):
+    """Arguments of the single message an announcement goes in."""
+    if len(content) <= MESSAGE_LIMIT:
+        return {"content": content, "suppress_embeds": True}
+    return {"embed": discord.Embed(description=content, color=0x5865F2)}
 
 
-async def send_release_announcement(channel, discord_io, content):
-    if len(content) <= 1950:
-        await discord_io.call(channel.send, content, suppress_embeds=True)
-        return
-    if len(content) <= 4096:
-        embed = discord.Embed(description=content, color=0x5865F2)
-        await discord_io.call(channel.send, embed=embed)
-        return
-
-    embed_parts = split_release_announcement(content, limit=3800)
-    if len(embed_parts) <= 10 and sum(map(len, embed_parts)) <= 6000:
-        embeds = [discord.Embed(description=part, color=0x5865F2) for part in embed_parts]
-        await discord_io.call(channel.send, embeds=embeds)
-        return
-
-    # Discord caps ordinary message content at 2,000 characters and all embeds
-    # on one message at 6,000 characters, so only exceptionally long notes need
-    # multiple messages to preserve every detail.
-    for part in split_release_announcement(content):
-        await discord_io.call(channel.send, part)
+async def release_already_posted(channel, bot_id, tag):
+    """The channel is the last word: the state can be lost, and a send can time out after it worked."""
+    try:
+        async for message in channel.history(limit=50):
+            if message.author.id != bot_id:
+                continue
+            texts = [message.content or "", *(embed.description or "" for embed in message.embeds)]
+            if any(mentions_release(text, tag) for text in texts):
+                return True
+    except discord.HTTPException as exc:
+        log.warning("Could not read the release channel history: HTTP %s", exc.status)
+    return False
 
 
 def stage_percentage(stage_text):
@@ -221,7 +183,7 @@ def ascii_pipeline(stage_text, is_done=False, is_failed=False, min_pct=0):
         ("Approval & signature", 1),
         ("Upstream code review", 2),
         ("Compile & validate (Ninja x64)", 3),
-        ("Store publication (CATui main)", 4),
+        ("Store publication (catui-store)", 4),
     ]
     lines = []
     for name, step_num in steps:
@@ -396,7 +358,15 @@ def core_card(item, state, config):
     return embed
 
 
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+def message_attachments(message):
+    """The attachments of a message as (images, files)."""
+    images, files = [], []
+    for att in message.attachments if message else ():
+        is_image = att.filename.lower().endswith(IMAGE_EXTS) or (att.content_type or "").startswith("image/")
+        (images if is_image else files).append({"filename": att.filename, "url": att.url})
+    return images, files
+
+
 DISCORD_MSG_LINK_RE = re.compile(r"https?://(?:ptb\.|canary\.)?discord(?:app)?\.com/channels/(\d+)/(\d+)/(\d+)")
 
 
@@ -426,7 +396,7 @@ def parse_message_inputs(raw):
         if not t:
             continue
         lower = t.lower()
-        if any(lower.endswith(ext) for ext in IMAGE_EXTS) or ("cdn.discordapp.com/attachments/" in lower) or ("media.discordapp.net/attachments/" in lower):
+        if lower.endswith(IMAGE_EXTS) or ("cdn.discordapp.com/attachments/" in lower) or ("media.discordapp.net/attachments/" in lower):
             if t not in seen_urls:
                 seen_urls.add(t)
                 fn = t.split("/")[-1].split("?")[0] or "Screenshot"
@@ -477,6 +447,9 @@ async def find_existing_issue_in_thread(target, target_repo=None):
         return None
     try:
         async for msg in target.history(limit=50):
+            created = getattr(msg, "created_at", None)
+            if created and created.timestamp() < CATUI_REPO_SINCE and (target_repo or "").lower() == CATUI_REPO:
+                continue
             for emb in getattr(msg, "embeds", []):
                 if emb.title:
                     m = re.search(r"GitHub Issue #(\d+)", emb.title, re.IGNORECASE)
@@ -889,7 +862,7 @@ class Bot(discord.Client):
             )
             await self.discord_io.call(interaction.response.send_message, embed=embed, ephemeral=True)
 
-        @self.tree.command(name="issue", description="Create, update, or delete a GitHub issue in catui-plataform/CATui from this gallery post", guild=guild)
+        @self.tree.command(name="issue", description="Create, update, or delete a GitHub issue in catui-plataform/catui from this gallery post", guild=guild)
         @app_commands.describe(
             message="Optional text note, message IDs, or links (space-separated, e.g. 'another test 1562184884800192664')",
             new="Set to True to create a new issue instead of updating the existing one",
@@ -930,16 +903,7 @@ class Bot(discord.Client):
                     except Exception:
                         starter_msg = None
 
-            starter_imgs = []
-            starter_files = []
-            if starter_msg and starter_msg.attachments:
-                for att in starter_msg.attachments:
-                    fn = att.filename.lower()
-                    if any(fn.endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")) or (att.content_type and att.content_type.startswith("image/")):
-                        starter_imgs.append({"filename": att.filename, "url": att.url})
-                    else:
-                        starter_files.append({"filename": att.filename, "url": att.url})
-
+            starter_imgs, starter_files = message_attachments(starter_msg)
             starter_data = {
                 "author": starter_msg.author.display_name if starter_msg else "",
                 "is_admin": self.state.is_admin(starter_msg.author.id, self.config.owner_id) if starter_msg else False,
@@ -1029,6 +993,11 @@ class Bot(discord.Client):
                     )
                 except Exception as exc:
                     log.warning("Failed to delete issue on GitHub: %s", exc)
+                    await self.discord_io.call(
+                        interaction.followup.send,
+                        "Could not delete the issue on GitHub, so this thread was kept. Check the bot's GITHUB_TOKEN and try again."
+                    )
+                    return
 
                 issue_info = f"GitHub Issue #{issue_num}" if issue_num else "unlinked issue"
                 await self.discord_io.call(
@@ -1071,20 +1040,13 @@ class Bot(discord.Client):
                 if not m:
                     continue
 
-                m_imgs = []
-                m_files = []
-                for att in m.attachments:
-                    fn = att.filename.lower()
-                    if any(fn.endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")) or (att.content_type and att.content_type.startswith("image/")):
-                        m_imgs.append({"filename": att.filename, "url": att.url})
-                    else:
-                        m_files.append({"filename": att.filename, "url": att.url})
+                m_imgs, m_files = message_attachments(m)
 
                 # Check text for embedded image URLs
                 for url in re.findall(r"https?://\S+", m.content or ""):
                     cleaned = url.rstrip(")>],.;")
                     lower = cleaned.lower()
-                    if any(lower.endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")) or ("cdn.discordapp.com/attachments/" in lower) or ("media.discordapp.net/attachments/" in lower):
+                    if lower.endswith(IMAGE_EXTS) or ("cdn.discordapp.com/attachments/" in lower) or ("media.discordapp.net/attachments/" in lower):
                         if not any(i["url"] == cleaned for i in m_imgs):
                             fn = cleaned.split("/")[-1].split("?")[0] or "Screenshot"
                             m_imgs.append({"filename": fn, "url": cleaned})
@@ -1170,7 +1132,7 @@ class Bot(discord.Client):
                 embed.add_field(name="Reported by", value=starter_data["author"], inline=True)
 
             if extra_messages or all_direct_attachments:
-                total_imgs = sum(len(m["images"]) for m in extra_messages) + len([a for a in all_direct_attachments if any(str(a["url"]).lower().endswith(e) for e in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"))])
+                total_imgs = sum(len(m["images"]) for m in extra_messages) + len([a for a in all_direct_attachments if str(a["url"]).lower().endswith(IMAGE_EXTS)])
                 embed.add_field(
                     name="Extra Context Included",
                     value=f"{len(extra_messages)} message(s) ({total_imgs} screenshot(s)/file(s))",
@@ -1236,40 +1198,40 @@ class Bot(discord.Client):
                 await self.discord_io.call(interaction.followup.send, f"Could not format release: {exc}", ephemeral=True)
                 return
 
-            content = res["announcement"]
-            if preview:
-                view = SafeView(timeout=180)
-                publish_btn = discord.ui.Button(label="Publish to Channel", style=discord.ButtonStyle.success)
+            message = announcement_message(res["announcement"])
+            if not preview:
+                await self.discord_io.call(interaction.followup.send, **message)
+                self.note_manual_release(interaction.channel_id, res["tag"])
+                return
 
-                async def publish_callback(btn_interaction: discord.Interaction):
-                    if not self.state.is_admin(btn_interaction.user.id, self.config.owner_id):
-                        await self.discord_io.call(btn_interaction.response.send_message, "Access denied.", ephemeral=True)
-                        return
-                    if len(content) > 1950 and "```\n" in content:
-                        split_idx = content.rfind("```\n") + 3
-                        await self.discord_io.call(interaction.channel.send, content[:split_idx], suppress_embeds=True)
-                        await self.discord_io.call(interaction.channel.send, content[split_idx:].strip(), suppress_embeds=True)
-                    else:
-                        await self.discord_io.call(interaction.channel.send, content, suppress_embeds=True)
-                    publish_btn.disabled = True
-                    publish_btn.label = "Published"
-                    await self.discord_io.call(btn_interaction.response.edit_message, view=view)
+            view = SafeView(timeout=180)
+            publish_btn = discord.ui.Button(label="Publish to Channel", style=discord.ButtonStyle.success)
 
-                publish_btn.callback = publish_callback
-                view.add_item(publish_btn)
-                if len(content) > 1950 and "```\n" in content:
-                    split_idx = content.rfind("```\n") + 3
-                    await self.discord_io.call(interaction.followup.send, content[:split_idx], ephemeral=True, suppress_embeds=True)
-                    await self.discord_io.call(interaction.followup.send, content[split_idx:].strip(), view=view, ephemeral=True, suppress_embeds=True)
-                else:
-                    await self.discord_io.call(interaction.followup.send, content, view=view, ephemeral=True, suppress_embeds=True)
-            else:
-                if len(content) > 1950 and "```\n" in content:
-                    split_idx = content.rfind("```\n") + 3
-                    await self.discord_io.call(interaction.followup.send, content[:split_idx], ephemeral=False, suppress_embeds=True)
-                    await self.discord_io.call(interaction.followup.send, content[split_idx:].strip(), ephemeral=False, suppress_embeds=True)
-                else:
-                    await self.discord_io.call(interaction.followup.send, content, ephemeral=False, suppress_embeds=True)
+            async def publish_callback(btn_interaction: discord.Interaction):
+                if not self.state.is_admin(btn_interaction.user.id, self.config.owner_id):
+                    await self.discord_io.call(btn_interaction.response.send_message, "Access denied.", ephemeral=True)
+                    return
+                if publish_btn.disabled:
+                    await self.discord_io.call(btn_interaction.response.defer)
+                    return
+                # set before the first await, so a double click posts once
+                publish_btn.disabled = True
+                publish_btn.label = "Published"
+                await self.discord_io.call(btn_interaction.response.edit_message, view=view)
+                try:
+                    await self.discord_io.call(interaction.channel.send, **message)
+                except Exception as exc:
+                    log.warning("Could not publish release announcement: %s", type(exc).__name__)
+                    publish_btn.disabled = False
+                    publish_btn.label = "Publish to Channel"
+                    await self.discord_io.call(btn_interaction.edit_original_response, view=view)
+                    await self.discord_io.call(btn_interaction.followup.send, "Could not publish the release here.", ephemeral=True)
+                    return
+                self.note_manual_release(interaction.channel_id, res["tag"])
+
+            publish_btn.callback = publish_callback
+            view.add_item(publish_btn)
+            await self.discord_io.call(interaction.followup.send, **message, view=view, ephemeral=True)
 
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
@@ -1302,19 +1264,7 @@ class Bot(discord.Client):
                 await self.close()
                 return
         self.control_channel = channel
-        try:
-            release_channel = await self.discord_io.call(self.fetch_channel, self.config.release_channel_id)
-            if (not isinstance(release_channel, discord.TextChannel)
-                    or release_channel.guild.id != self.config.guild_id):
-                raise RuntimeError("Configured release destination must be a text channel in the configured server")
-            bot_member = release_channel.guild.me
-            if bot_member is None or not release_channel.permissions_for(bot_member).send_messages:
-                raise RuntimeError("Bot does not have permission to send messages in the release channel")
-            self.release_channel = release_channel
-            log.info("CATui release announcements enabled for channel %s", self.config.release_channel_id)
-        except Exception as exc:
-            self.release_channel = None
-            log.warning("CATui release announcements unavailable: %s", type(exc).__name__)
+        await self.resolve_release_channel()
         owner = await self.discord_io.call(channel.guild.fetch_member, self.config.owner_id)
         if owner.bot or not channel.permissions_for(owner).view_channel:
             log.error("DISCORD_OWNER_ID must identify the human owner with access to the channel")
@@ -1322,6 +1272,21 @@ class Bot(discord.Client):
             return
         self.private_ready = True
         log.info("Private control channel ready")
+
+    async def resolve_release_channel(self):
+        self.release_channel = None
+        try:
+            channel = await self.discord_io.call(self.fetch_channel, self.config.release_channel_id)
+        except DiscordRequestFailed:
+            log.warning("CATui release announcements unavailable: could not open channel %s", self.config.release_channel_id)
+            return
+        if not isinstance(channel, discord.TextChannel) or channel.guild.id != self.config.guild_id:
+            log.warning("CATui release announcements unavailable: channel %s is not a text channel of the server", self.config.release_channel_id)
+            return
+        if channel.guild.me is None or not channel.permissions_for(channel.guild.me).send_messages:
+            log.warning("CATui release announcements unavailable: no permission to send in channel %s", self.config.release_channel_id)
+            return
+        self.release_channel = channel
 
     async def on_guild_channel_update(self, before, after):
         if after.id == self.config.channel_id:
@@ -1416,91 +1381,73 @@ class Bot(discord.Client):
                 await self.discord_io.call(self.control_channel.send, embed=embed, view=view)
             self.state.update(job["id"], notified=1)
 
+    def note_manual_release(self, channel_id, tag):
+        # before the first check there is no baseline yet, and it will include this release
+        if channel_id == self.config.release_channel_id and self.state.announced_releases(CATUI_REPO):
+            self.state.mark_announced(CATUI_REPO, tag)
+
     async def check_catui_releases(self):
         releases = await self.service.upstream.catui_releases()
-        repository = "catui-plataform/CATui"
-        cursor = self.state.release_announcement_cursor(repository)
-        if cursor is None:
-            if releases:
-                releases.sort(key=lambda release: (release["published_at"], release["id"]))
-                latest = releases[-1]
-                self.state.save_release_announcement_cursor(
-                    repository, latest["id"], latest["published_at"], latest["tag"]
-                )
-                log.info("Initialized CATui release watcher at %s; existing releases will not be reposted", latest["tag"])
-            else:
-                self.state.save_release_announcement_cursor(repository, 0, "", "")
-                log.info("Initialized CATui release watcher with no existing releases")
+        announced = self.state.announced_releases(CATUI_REPO)
+        if not announced:
+            # the empty tag marks the baseline as taken even without releases
+            self.state.mark_announced(CATUI_REPO, "", *(release["tag"] for release in releases))
+            log.info("Release watcher started with %d existing releases; they will not be posted", len(releases))
             return
-        if not releases:
-            return
-        releases.sort(key=lambda release: (release["published_at"], release["id"]))
-
-        cursor_key = (cursor["published_at"], int(cursor["release_id"]))
-        new_releases = [
-            release for release in releases
-            if (release["published_at"], release["id"]) > cursor_key
-        ]
-        for release in new_releases:
+        # by tag, not by date: publishing a release again gives it a new id and date
+        new = [release for release in releases if release["tag"].lower() not in announced]
+        for release in sorted(new, key=lambda release: (release["published_at"], release["id"])):
+            tag = release["tag"]
             if self.release_channel is None:
-                try:
-                    channel = await self.discord_io.call(self.fetch_channel, self.config.release_channel_id)
-                    if not isinstance(channel, discord.TextChannel) or channel.guild.id != self.config.guild_id:
-                        raise RuntimeError("Invalid release channel")
-                    bot_member = channel.guild.me
-                    if bot_member is None or not channel.permissions_for(bot_member).send_messages:
-                        raise RuntimeError("Missing send permission")
-                    self.release_channel = channel
-                except Exception as exc:
-                    log.warning("Could not resolve CATui release channel: %s", type(exc).__name__)
+                await self.resolve_release_channel()
+                if self.release_channel is None:
                     return
-            try:
-                announcement = await self.assistant.format_release(
-                    tag_name=release["tag"],
-                    release_name=release["name"],
-                    release_body=release["body"],
-                    release_url=release["url"],
-                )
-            except Exception:
-                log.exception("Could not format CATui release announcement for %s", release["tag"])
-                return
-            try:
-                await send_release_announcement(self.release_channel, self.discord_io, announcement)
-            except Exception:
-                log.exception("Could not publish CATui release announcement for %s", release["tag"])
-                return
-            self.state.save_release_announcement_cursor(
-                repository, release["id"], release["published_at"], release["tag"]
-            )
-            log.info("Published CATui release announcement for %s", release["tag"])
+            if await release_already_posted(self.release_channel, self.user.id, tag):
+                log.info("CATui release %s is already in the channel", tag)
+            else:
+                content = format_release(tag, release["name"], release["body"])
+                await self.discord_io.call(self.release_channel.send, **announcement_message(content))
+                log.info("Published CATui release announcement for %s", tag)
+            self.state.mark_announced(CATUI_REPO, tag)
+
+    async def scan_cores(self):
+        report = await self.service.scan()
+        if report.errors:
+            log.warning("Core checks incomplete: %s", "; ".join(report.errors))
+        await self.send_updates()
+
+    async def track_builds(self):
+        if self.state.jobs("running", "uncertain", "dispatching") or self.state.unnotified():
+            await self.service.reconcile()
+            await self.send_updates()
+
+    async def run_step(self, name, step):
+        """A step that fails must not keep the others from running."""
+        try:
+            await step()
+        except Exception as exc:
+            status = getattr(exc, "status", None)
+            log.warning("%s failed: %s%s", name, type(exc).__name__, f" (HTTP {status})" if status else "")
 
     @tasks.loop(seconds=10)
     async def monitor(self):
         if not self.discord_io.ready:
             return
-        try:
+        if not self.private_ready:
+            await self.run_step("Startup", self.on_ready)
             if not self.private_ready:
-                await self.on_ready()
-                if not self.private_ready:
-                    return
-            if time.monotonic() - self.last_recovery_check >= 60:
-                await self.service.resume_after_update()
-                self.last_recovery_check = time.monotonic()
-            if time.monotonic() - self.last_scan >= self.config.interval:
-                self.last_scan = time.monotonic()
-                report = await self.service.scan()
-                if report.errors:
-                    log.warning("Core checks incomplete: %s", "; ".join(report.errors))
-                await self.send_updates()
-            if time.monotonic() - self.last_release_scan >= 300:
-                self.last_release_scan = time.monotonic()
-                await self.check_catui_releases()
-            active = self.state.jobs("running", "uncertain", "dispatching")
-            if active or self.state.unnotified():
-                await self.service.reconcile()
-                await self.send_updates()
-        except Exception as exc:
-            log.warning("Monitor failed: %s", type(exc).__name__)
+                return
+        now = time.monotonic()
+        if now - self.last_release_scan >= 300:
+            self.last_release_scan = now
+            await self.run_step("Release check", self.check_catui_releases)
+        if now - self.last_recovery_check >= 60:
+            self.last_recovery_check = now
+            await self.run_step("Build recovery", self.service.resume_after_update)
+        if now - self.last_scan >= self.config.interval:
+            self.last_scan = now
+            await self.run_step("Core check", self.scan_cores)
+        await self.run_step("Build tracking", self.track_builds)
 
     @monitor.before_loop
     async def before_monitor(self):

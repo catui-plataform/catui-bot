@@ -28,8 +28,8 @@ jobs:
               return json.loads(subprocess.check_output(["gh", "api", path]))
           core = os.environ["CORE"]
           assert core in {"pcsx2", "eden", "rpcs3", "shadps4", "ppsspp", "flycast", "cemu"}
-          head = api("repos/catui-plataform/CATui/commits/main")["sha"]
-          data = api(f"repos/catui-plataform/CATui/contents/store/cores/{core}/source/upstream.json?ref={head}")
+          head = api("repos/catui-plataform/catui-store/commits/main")["sha"]
+          data = api(f"repos/catui-plataform/catui-store/contents/store/windows/x86_64/cores/{core}/source/upstream.json?ref={head}")
           sha = json.loads(base64.b64decode(data["content"]))["commit"]
           plan = dict(id=secrets.token_hex(12), core=core, sha=sha, version=sha[:12],
                       store_head=head, owner=os.environ["OWNER"], expires=int(time.time()) + 86400)

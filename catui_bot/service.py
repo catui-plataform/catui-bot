@@ -7,8 +7,9 @@ import time
 from dataclasses import dataclass, field
 from .security import sign, validate_plan
 from .http import RemoteError
-from .config import CORE_IDS, CORE_NAMES
-from .llm import AssistantError, strip_emojis
+from .config import CATUI_REPO, CORE_IDS, CORE_NAMES, STORE_CORES
+from .llm import AssistantError
+from .release_notes import format_release, strip_emojis
 
 
 @dataclass
@@ -78,8 +79,8 @@ class Service:
                 item = {"core": core}
                 try:
                     try:
-                        manifest = await self.upstream.content(f"store/cores/{core}/manifest.json", head)
-                        source = await self.upstream.content(f"store/cores/{core}/source/upstream.json", head)
+                        manifest = await self.upstream.content(f"{STORE_CORES}/{core}/manifest.json", head)
+                        source = await self.upstream.content(f"{STORE_CORES}/{core}/source/upstream.json", head)
                     except RemoteError as exc:
                         if exc.status != 404:
                             raise
@@ -322,7 +323,7 @@ class Service:
                 continue
             if following == "published":
                 try:
-                    receipt = await self.upstream.content(f"store/cores/{job['core']}/source/build-receipt.json")
+                    receipt = await self.upstream.content(f"{STORE_CORES}/{job['core']}/source/build-receipt.json")
                     if receipt.get("plan", {}).get("id") == job["id"]:
                         scope = "Native + CATui compatibility (gameplay not tested)" if receipt.get("runtime", {}).get("gameplayTested") is False else "Native + CATui"
                         result = f"SHA-256: {receipt['sha256']}\nChecks: {scope}\nIntegration repair files: " + ", ".join(receipt.get("aiRepairFiles", []))
@@ -348,7 +349,7 @@ class Service:
 
 
     async def create_github_issue(self, thread_title, starter, extra_messages=None, reporter=None, attachments=None, description=None, repo=None, thread_id=None, new=False, force_new=False, existing_issue=None, solved=False, reopen=False, thread_tags=None):
-        target_repo = (repo or getattr(self.config, "issues_repo", "catui-plataform/CATui")).strip()
+        target_repo = (repo or getattr(self.config, "issues_repo", CATUI_REPO)).strip()
         is_new = bool(new or force_new)
         existing = existing_issue or (self.state.get_thread_issue(thread_id) if (thread_id and not is_new) else None)
         is_update = bool(
@@ -456,7 +457,7 @@ class Service:
         }
 
     async def delete_github_issue(self, thread_id=None, repo=None, issue_number=None):
-        target_repo = (repo or getattr(self.config, "issues_repo", "catui-plataform/CATui")).strip()
+        target_repo = (repo or getattr(self.config, "issues_repo", CATUI_REPO)).strip()
         num = issue_number
         if not num and thread_id:
             existing = self.state.get_thread_issue(thread_id)
@@ -484,12 +485,7 @@ class Service:
         if not release:
             tag_label = f" for tag '{tag}'" if tag else ""
             raise ValueError(f"No release found{tag_label}.")
-        announcement = await self.assistant.format_release(
-            tag_name=release["tag"],
-            release_name=release["name"],
-            release_body=release["body"],
-            release_url=release.get("url") or f"https://github.com/catui-plataform/CATui/releases/tag/{release['tag']}"
-        )
+        announcement = format_release(release["tag"], release["name"], release["body"])
         return {
             "announcement": announcement,
             "tag": release["tag"],
