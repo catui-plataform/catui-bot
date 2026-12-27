@@ -23,13 +23,13 @@ In `catui-bot`, configure:
 - `DISCORD_OWNER_ID`: the same human Discord user ID configured in Square Cloud.
 - `CORE_RUNNER`: optional; defaults to `windows-2025-vs2026`.
 - `AI_REPAIR_ENABLED`: start with `false`; enable after verifying baseline builds.
-- `DEEPSEEK_MODEL`: optional; defaults to `deepseek-flash`.
+- `OPENROUTER_MODELS`: optional; models of OpenRouter to try, in order, separated by commas. Defaults to the free ones of `catui_bot/openrouter.py`.
 - `CMAKE_PREFIX_PATH`, `CMAKE_TOOLCHAIN_FILE`, `Qt6_DIR`, `LLVM_DIR`: if dependencies are preinstalled on the runner. PCSX2 uses the pinned static dependency manifest described below.
 
 **Repository secrets**:
 
 - `APPROVAL_SIGNING_KEY`: the same signing key configured in Square Cloud.
-- `DEEPSEEK_API_KEY`: required for integration review and optional automated repair.
+- `OPENROUTER_API_KEY`: required for integration review and optional automated repair.
 
 Create the **`core-publish` environment**, restricted to the `main` branch, and add:
 
@@ -59,7 +59,7 @@ Without these validators, the builder **fails before publishing**. This is by de
 
 An update proposal identifies core, version, commit SHA, current store revision, and a 24-hour expiration window. Clicking approve or replying `yes` signs this plan. GitHub Actions verifies the cryptographic signature before executing any emulator code. Commit SHAs cannot be altered via chat.
 
-Before building, a separate access check tests store write permission without changing files, and DeepSeek reviews the focused integration/API changes. The worker receives only the DeepSeek credential; source build subprocesses receive no credentials. The same worker repairs source conflicts and compilation failures, then validates the DLL ABI and native/CATui lifecycle. Source repair and runtime validation have separate attempt budgets; Python helper failures use the supervisor. Validators, approval and publishing controls cannot be modified by the model. Exhausted attempts stop publication and preserve diagnostic artifacts. The server can resume an unchanged, still-approved failed request after updated bot code reaches main, provided the store has not changed.
+Before building, a separate access check tests store write permission without changing files, and a free model of OpenRouter reviews the focused integration/API changes. The worker receives only the OpenRouter credential; source build subprocesses receive no credentials. The same worker repairs source conflicts and compilation failures, then validates the DLL ABI and native/CATui lifecycle. Source repair and runtime validation have separate attempt budgets; Python helper failures use the supervisor. Validators, approval and publishing controls cannot be modified by the model. Exhausted attempts stop publication and preserve diagnostic artifacts. The server can resume an unchanged, still-approved failed request after updated bot code reaches main, provided the store has not changed.
 
 The publisher runs in an isolated final job that revalidates the plan, package, source snapshot, hash, and both test results. It replaces the package, manifest and source in the core folder, refreshes the catalog, and pushes to main. It creates no tags or releases and never uses force-push. Releases are reserved for CATui builds. If the store repository changed since proposal creation, a new comparison is required. Packages of 100 MiB or larger are rejected until multi-part distribution is supported.
 

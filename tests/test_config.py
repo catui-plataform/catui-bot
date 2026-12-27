@@ -32,8 +32,10 @@ class ConfigTests(unittest.TestCase):
             with patch("catui_bot.config.ROOT", root), self.assertRaisesRegex(ValueError, "APPROVAL_SIGNING_KEY"):
                 Config.load()
 
-    def test_assistant_uses_flash_and_ignores_obsolete_settings(self):
-        with patch.dict(os.environ, {**ENVIRONMENT, "DEEPSEEK_MODEL": "obsolete-model",
-                                    "LLM_DAILY_REQUEST_LIMIT": "obsolete-setting-is-ignored"}, clear=True):
-            config = Config.load()
-            self.assertEqual(config.llm_model, "deepseek-flash")
+    def test_models_are_free_unless_configured(self):
+        with patch.dict(os.environ, ENVIRONMENT, clear=True):
+            models = Config.load().llm_models
+        self.assertTrue(models)
+        self.assertTrue(all(name.endswith(":free") for name in models))
+        with patch.dict(os.environ, {**ENVIRONMENT, "OPENROUTER_MODELS": "a/b:free, c/d:free,"}, clear=True):
+            self.assertEqual(Config.load().llm_models, ("a/b:free", "c/d:free"))

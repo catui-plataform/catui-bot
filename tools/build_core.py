@@ -216,7 +216,7 @@ def build(plan, store, work, output):
     patch = source / "integration.patch"
     if patch.is_file():
         patch.write_bytes(patch.read_bytes().replace(b"\r\n", b"\n"))
-    ai_repair_enabled = bool(os.environ.get("DEEPSEEK_API_KEY")) and os.environ.get("AI_REPAIR_ENABLED", "true").lower() == "true"
+    ai_repair_enabled = bool(os.environ.get("OPENROUTER_API_KEY")) and os.environ.get("AI_REPAIR_ENABLED", "true").lower() == "true"
     max_repair_attempts = max(1, min(50, int(os.environ.get("AI_REPAIR_MAX_ATTEMPTS", "12")))) if ai_repair_enabled else 0
     review = None
     if os.environ.get("REQUIRE_INTEGRATION_REVIEW", "false").lower() == "true":

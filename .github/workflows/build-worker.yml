@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
     secrets:
-      DEEPSEEK_API_KEY:
+      OPENROUTER_API_KEY:
         required: false
 permissions:
   contents: read
@@ -18,8 +18,8 @@ jobs:
     runs-on: ${{ vars.CORE_RUNNER || 'windows-2025-vs2026' }}
     timeout-minutes: 240
     env:
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-      DEEPSEEK_MODEL: ${{ vars.DEEPSEEK_MODEL || 'deepseek-flash' }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENROUTER_MODELS: ${{ vars.OPENROUTER_MODELS }}
       AI_REPAIR_ENABLED: ${{ vars.AI_REPAIR_ENABLED || 'true' }}
       PYTHON_REPAIR_MAX_ATTEMPTS: ${{ vars.PYTHON_REPAIR_MAX_ATTEMPTS || '4' }}
     steps:

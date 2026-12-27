@@ -82,7 +82,7 @@ class BuildSetupTests(unittest.TestCase):
                     return subprocess.CompletedProcess(args, 0, stdout=b"")
 
                 with patch("tools.prepare_dependencies.subprocess.run", side_effect=run), patch.dict(
-                        os.environ, {"DEEPSEEK_API_KEY": "fixture", "GITHUB_TOKEN": "fixture", "APPROVAL_SIGNING_KEY": "fixture"}):
+                        os.environ, {"OPENROUTER_API_KEY": "fixture", "GITHUB_TOKEN": "fixture", "APPROVAL_SIGNING_KEY": "fixture"}):
                     settings = vcpkg_dependencies("pcsx2", {"commit": "a" * 40, "triplet": "x64-windows-static"})
                 self.assertEqual(settings["VCPKG_TARGET_TRIPLET"], "x64-windows-static")
                 self.assertEqual(settings["VCPKG_MANIFEST_INSTALL"], "OFF")
@@ -90,7 +90,7 @@ class BuildSetupTests(unittest.TestCase):
                 self.assertTrue(any("install" in args and "--triplet=x64-windows-static" in args for args, _ in calls))
                 for _, options in calls:
                     self.assertNotIn("GITHUB_TOKEN", options["env"])
-                    self.assertNotIn("DEEPSEEK_API_KEY", options["env"])
+                    self.assertNotIn("OPENROUTER_API_KEY", options["env"])
                     self.assertNotIn("APPROVAL_SIGNING_KEY", options["env"])
             finally:
                 os.chdir(previous)

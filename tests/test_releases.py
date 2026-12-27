@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from catui_bot.http import RemoteError
+from catui_bot.llm import AssistantError
 from catui_bot.service import Service
 from catui_bot.state import State
 from catui_bot.upstream import Upstream
@@ -53,7 +54,7 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
                 upstream = SimpleNamespace(latest_release=AsyncMock(return_value=Upstream.release_metadata(release(),
                     {"repository": "https://github.com/PCSX2/pcsx2.git"})))
                 assistant = SimpleNamespace(summarize_release=AsyncMock(return_value="Fixes crashes; performance is unchanged."))
-                config = SimpleNamespace(llm_key="fixture-key", llm_model="deepseek-flash")
+                config = SimpleNamespace(llm_key="fixture-key", llm_models=("test/model:free",))
                 service = Service(state, upstream, assistant, config)
                 first = await service.release_context("pcsx2", {})
                 state.close()
@@ -84,8 +85,22 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["summary"], "")
                 embed = card("Core", "Status")
                 add_release_field(embed, result)
-                self.assertIn("DeepSeek could not complete", embed.fields[-1].value)
+                self.assertIn("OpenRouter could not complete", embed.fields[-1].value)
                 self.assertNotIn(data["url"], embed.fields[-1].value)
+            finally:
+                state.close()
+
+    async def test_reached_limit_pauses_the_summaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = State(Path(directory) / "state.db")
+            try:
+                data = Upstream.release_metadata(release(), {"repository": "https://github.com/PCSX2/pcsx2.git"})
+                upstream = SimpleNamespace(latest_release=AsyncMock(return_value=data))
+                assistant = SimpleNamespace(summarize_release=AsyncMock(side_effect=AssistantError("rate_limit")))
+                service = Service(state, upstream, assistant, SimpleNamespace(llm_key="fixture-key"))
+                for core in ("pcsx2", "cemu"):
+                    self.assertEqual((await service.release_context(core, {}))["summary_status"], "rate_limit")
+                assistant.summarize_release.assert_awaited_once()
             finally:
                 state.close()
 

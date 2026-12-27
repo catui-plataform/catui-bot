@@ -1,8 +1,9 @@
-"""DeepSeek proposals for the supervised source and Python repair loops."""
+"""AI proposals for the supervised source and Python repair loops."""
 import json
 import os
 import re
 import urllib.request
+from catui_bot.openrouter import URL, chat_payload, configured_models, reply_json_text
 
 MAX_SOURCE = 300000
 
@@ -21,11 +22,10 @@ SYSTEM_PROMPT = (
 )
 
 
-def propose_repair(context, api_key=None, model=None, system_prompt=SYSTEM_PROMPT):
-    key = api_key if api_key is not None else os.environ.get("DEEPSEEK_API_KEY", "")
+def propose_repair(context, api_key=None, system_prompt=SYSTEM_PROMPT):
+    key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
     if not key:
         return []
-    model_name = model or os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
     allowed = {f["path"] for f in context.get("files", [])}
     if not allowed:
         return []
@@ -45,27 +45,14 @@ def propose_repair(context, api_key=None, model=None, system_prompt=SYSTEM_PROMP
         compact_context["log"] = compact_context["log"][-15000:]
 
     request = urllib.request.Request(
-        "https://api.deepseek.com/chat/completions",
+        URL,
         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
-        data=json.dumps({
-            "model": model_name,
-            "max_tokens": 16000,
-            "thinking": {"type": "disabled"},
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(compact_context)},
-            ],
-        }).encode(),
+        data=json.dumps(chat_payload(configured_models(), system_prompt, json.dumps(compact_context),
+                                     16000, as_json=True)).encode(),
     )
-    with urllib.request.urlopen(request, timeout=180) as response:
+    with urllib.request.urlopen(request, timeout=300) as response:
         raw_body = response.read(8 * 1024 * 1024)
-        data = json.loads(raw_body.decode("utf-8", errors="replace"))
-
-    content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
-    if content.startswith("```"):
-        content = re.sub(r"^```(?:json)?\s*", "", content)
-        content = re.sub(r"\s*```$", "", content).strip()
+        content = reply_json_text(json.loads(raw_body.decode("utf-8", errors="replace")))
 
     try:
         result = json.loads(content) if content else {}

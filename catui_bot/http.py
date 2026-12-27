@@ -15,7 +15,7 @@ class HTTP:
 
     async def json(self, url, *, method="GET", payload=None, headers=None):
         host = urlsplit(url).hostname
-        if urlsplit(url).scheme != "https" or host not in {"api.github.com", "git.eden-emu.dev", "api.deepseek.com"}:
+        if urlsplit(url).scheme != "https" or host not in {"api.github.com", "git.eden-emu.dev", "openrouter.ai"}:
             raise RemoteError("Unapproved API host")
         request_headers = {"User-Agent": "catui-bot", "Accept": "application/json"}
         if host == "api.github.com":
@@ -24,7 +24,7 @@ class HTTP:
                 request_headers["Authorization"] = "Bearer " + self.github_token
         request_headers.update(headers or {})
         async with self.session.request(method, url, json=payload, headers=request_headers, allow_redirects=False,
-                                        timeout=aiohttp.ClientTimeout(total=45)) as response:
+                                        timeout=aiohttp.ClientTimeout(total=120 if host == "openrouter.ai" else 45)) as response:
             if not 200 <= response.status < 300:
                 raise RemoteError(f"{host}: HTTP {response.status}", response.status)
             body = bytearray()

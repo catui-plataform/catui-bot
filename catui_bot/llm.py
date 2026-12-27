@@ -4,19 +4,21 @@ import logging
 import re
 from .config import IMAGE_EXTS
 from .http import RemoteError
+from .openrouter import URL as OPENROUTER_URL, OpenRouterError, chat_payload, reply_text
 from .release_notes import strip_emojis
 from .security import safe_text
 
 log = logging.getLogger("catui")
 
 AI_ERRORS = {
-    "not_configured": "AI summaries are not configured. Set DEEPSEEK_API_KEY on Square Cloud.",
-    "authentication": "DeepSeek rejected the API key. Check DEEPSEEK_API_KEY on Square Cloud.",
-    "balance": "DeepSeek reported insufficient balance. Check the balance on your DeepSeek account.",
-    "rate_limit": "DeepSeek is rate limiting requests. Try again shortly.",
-    "timeout": "DeepSeek took too long to respond. Try again shortly.",
-    "empty_response": "DeepSeek returned no summary. Try again shortly.",
-    "provider_error": "DeepSeek could not complete this request. Check the bot log for the HTTP status.",
+    "not_configured": "AI summaries are not configured. Set OPENROUTER_API_KEY on Square Cloud.",
+    "authentication": "OpenRouter rejected the API key. Check OPENROUTER_API_KEY on Square Cloud.",
+    "balance": "OpenRouter asked for credits. Check that OPENROUTER_MODELS only lists free models.",
+    "no_model": "OpenRouter has no free model for this request. Check OPENROUTER_MODELS and the privacy settings of the account.",
+    "rate_limit": "The free limit of OpenRouter was reached. Try again later.",
+    "timeout": "OpenRouter took too long to respond. Try again shortly.",
+    "empty_response": "OpenRouter returned no text. Try again shortly.",
+    "provider_error": "OpenRouter could not complete this request. Check the bot log for the HTTP status.",
 }
 
 CANONICAL_LABELS = ("catui", "core", "cores", "seamless", "compat", "bug", "enhancement")
@@ -339,28 +341,25 @@ class Assistant:
         if not self.config.llm_key:
             raise AssistantError("not_configured")
         try:
-            result = await self.http.json("https://api.deepseek.com/chat/completions", method="POST",
+            result = await self.http.json(OPENROUTER_URL, method="POST",
                 headers={"Authorization": "Bearer " + self.config.llm_key},
-                payload={"model": self.config.llm_model, "thinking": {"type": "disabled"},
-                         "max_tokens": max_tokens, "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": self.redact(data)[:18000]}]})
-            content = result["choices"][0]["message"].get("content")
-            if not isinstance(content, str) or not content.strip():
+                payload=chat_payload(self.config.llm_models, system, self.redact(data)[:18000], max_tokens))
+            content = reply_text(result)
+            if not content:
                 raise AssistantError("empty_response")
-            return self.redact(content.strip())
+            return self.redact(content)
         except AssistantError:
-            log.warning("DeepSeek request returned no usable text")
+            log.warning("OpenRouter request returned no usable text")
             raise
-        except RemoteError as exc:
-            reason = {401: "authentication", 402: "balance", 429: "rate_limit"}.get(exc.status, "provider_error")
-            log.warning("DeepSeek request failed: HTTP %s", exc.status)
+        except (RemoteError, OpenRouterError) as exc:
+            reason = {401: "authentication", 402: "balance", 404: "no_model", 429: "rate_limit"}.get(exc.status, "provider_error")
+            log.warning("OpenRouter request failed: HTTP %s", exc.status)
             raise AssistantError(reason) from None
         except asyncio.TimeoutError:
-            log.warning("DeepSeek request timed out")
+            log.warning("OpenRouter request timed out")
             raise AssistantError("timeout") from None
         except Exception as exc:
-            log.warning("DeepSeek request failed: %s", type(exc).__name__)
+            log.warning("OpenRouter request failed: %s", type(exc).__name__)
             raise AssistantError("provider_error") from None
 
     async def request(self, system, data, max_tokens):
@@ -511,7 +510,7 @@ class Assistant:
                 )
                 return {"title": title, "body": body, "labels": labels}
         except Exception as exc:
-            log.warning("DeepSeek issue formatting failed, using fallback: %s", type(exc).__name__)
+            log.warning("OpenRouter issue formatting failed, using fallback: %s", type(exc).__name__)
 
         return self.fallback_issue(thread_title, starter, extra_messages, reporter, attachments, description, is_update=is_update, solved=solved, reopen=reopen, thread_tags=thread_tags)
 

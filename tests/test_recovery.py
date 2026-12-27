@@ -202,7 +202,7 @@ class RecoveryTests(unittest.TestCase):
             helper.write_text("print(missing)\n")
             log = f'Traceback (most recent call last):\n  File "{helper}", line 1\nNameError: missing'
             results = [subprocess.CompletedProcess([], 1, "", log), subprocess.CompletedProcess([], 0, "validated", "")]
-            with patch("tools.run_build.ROOT", root), patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture", "AI_REPAIR_ENABLED": "true"}), patch(
+            with patch("tools.run_build.ROOT", root), patch.dict(os.environ, {"OPENROUTER_API_KEY": "fixture", "AI_REPAIR_ENABLED": "true"}), patch(
                     "tools.run_build.execute", side_effect=results) as execute, patch(
                     "tools.run_build.propose_repair", return_value=[{"path": "tools/build_core.py", "content": "print('fixed')\n"}]):
                 self.assertEqual(run(), 0)
@@ -212,7 +212,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_compiler_failure_is_not_misclassified_as_python_bug(self):
         log = 'Traceback (most recent call last):\nRuntimeError: cmake failed'
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture"}), patch(
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "fixture"}), patch(
                 "tools.run_build.execute", return_value=subprocess.CompletedProcess([], 1, "", log)), patch(
                 "tools.run_build.repair_python") as repair:
             self.assertEqual(run(), 1)
@@ -220,7 +220,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_python_proposal_failures_share_one_budget(self):
         log = 'Traceback (most recent call last):\nNameError: missing'
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture", "AI_REPAIR_ENABLED": "true", "PYTHON_REPAIR_MAX_ATTEMPTS": "2"}), patch(
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "fixture", "AI_REPAIR_ENABLED": "true", "PYTHON_REPAIR_MAX_ATTEMPTS": "2"}), patch(
                 "tools.run_build.execute", return_value=subprocess.CompletedProcess([], 1, "", log)) as execute, patch(
                 "tools.run_build.repair_python", side_effect=TimeoutError) as repair, patch("tools.run_build.time.sleep"):
             self.assertEqual(run(), 1)

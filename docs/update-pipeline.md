@@ -11,7 +11,7 @@ are outside the scope. PCSX2 publishes one self-contained `pcsx2_libretro.dll`.
   state, progress and final reports. It does not compile emulators.
 - GitHub Actions prepares sources, compiles and runs compatibility checks on a
   standard Windows runner. A separate final job publishes verified artifacts.
-- DeepSeek Flash helps adapt the existing integration. It cannot approve updates,
+- A free model of OpenRouter helps adapt the existing integration. It cannot approve updates,
   execute commands, change validation rules or certify its own changes as working.
 
 ## Approved update
@@ -95,7 +95,7 @@ validation claim or a redundant CATui footer.
 ## Isolation and calibration
 
 Validate signed owner approvals and exact SHAs, and keep one update in flight.
-The build supervisor receives the DeepSeek key; emulator subprocesses receive a filtered environment with no API keys, signing keys or tokens. The supervisor can repair traceback-referenced build helper Python files, but validators, approval and publishing code are outside its editable paths. Source repairs use current-attempt logs and retain successful edits between rebuilds. No separate repair/retry/result jobs or bot redispatch loop duplicate this work. Only the
+The build supervisor receives the OpenRouter key; emulator subprocesses receive a filtered environment with no API keys, signing keys or tokens. The supervisor can repair traceback-referenced build helper Python files, but validators, approval and publishing code are outside its editable paths. Source repairs use current-attempt logs and retain successful edits between rebuilds. No separate repair/retry/result jobs or bot redispatch loop duplicate this work. Only the
 final publisher receives its scoped store credential. Pin actions and tools.
 
 First rebuild the existing integration without publishing, then port and check
@@ -106,5 +106,5 @@ still need calibration; the first full core update has not succeeded yet.
 
 ## References
 
-- [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/)
+- [OpenRouter: model fallbacks](https://openrouter.ai/docs/guides/routing/model-fallbacks)
 - [GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions)

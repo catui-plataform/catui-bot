@@ -2,14 +2,16 @@
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catui_bot.config import ROOT, STORE_CORES
+from catui_bot.openrouter import URL, OpenRouterError, chat_payload, configured_models, reply_json_text
 from catui_bot.security import validate_plan
 
 
@@ -57,17 +59,21 @@ def review(context, key):
               "Missing gameplay tests alone is not an integration incompatibility: this flow deliberately uses limited "
               "compatibility tests. Compilation and native/frontend gates remain mandatory. Do not propose commands, "
               "change validation controls, or claim this source review guarantees compatibility.")
-    request = urllib.request.Request("https://api.deepseek.com/chat/completions", headers={
-        "Authorization": "Bearer " + key, "Content-Type": "application/json"}, data=json.dumps({
-        "model": "deepseek-flash", "thinking": {"type": "disabled"},
-        "max_tokens": 8192, "response_format": {"type": "json_object"},
-        "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(context)}]}).encode())
-    with urllib.request.urlopen(request, timeout=120) as response:
-        data = json.loads(response.read(1024 * 1024))
-    raw_content = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
-    if raw_content.startswith("```"):
-        raw_content = re.sub(r"^```(?:json)?\s*", "", raw_content)
-        raw_content = re.sub(r"\s*```$", "", raw_content).strip()
+    request = urllib.request.Request(URL, headers={
+        "Authorization": "Bearer " + key, "Content-Type": "application/json"},
+        data=json.dumps(chat_payload(configured_models(), prompt, json.dumps(context), 8192, as_json=True)).encode())
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=240) as response:
+                data = json.loads(response.read(1024 * 1024))
+            raw_content = reply_json_text(data)
+            break
+        except (urllib.error.URLError, TimeoutError, OpenRouterError) as exc:
+            # free models are often busy for a moment; a refused key or model is not worth a retry
+            status = getattr(exc, "code", None) or getattr(exc, "status", None)
+            if attempt == 2 or status in {400, 401, 402, 403, 404}:
+                raise
+            time.sleep(20 * (attempt + 1))
     try:
         result = json.loads(raw_content) if raw_content else {}
     except Exception:
@@ -82,14 +88,14 @@ def review(context, key):
     risks = [item[:300].replace(key, "[redacted]") for item in result.get("risks", []) if isinstance(item, str)][:10]
     return {"decision": result["decision"], "summary": summary, "risks": risks,
             "target": context["target"], "base": context["base"], "patchSha256": context["patchSha256"],
-            "model": "deepseek-flash", "effort": "standard",
+            "model": str(data.get("model", ""))[:100], "effort": "low",
             "usage": {k: v for k, v in data.get("usage", {}).items() if isinstance(v, int)}}
 
 
 if __name__ == "__main__":
     plan = json.loads(os.environ["APPROVED_PLAN"])
     context = context_for(plan, Path("store-repo"), Path("review-work"))
-    result = review(context, os.environ["DEEPSEEK_API_KEY"])
+    result = review(context, os.environ["OPENROUTER_API_KEY"])
     Path("review").mkdir(exist_ok=True)
     Path("review/core-review.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Integration review: " + result["decision"])

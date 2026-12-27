@@ -24,6 +24,7 @@ class Service:
         self.state, self.upstream, self.assistant, self.config = state, upstream, assistant, config
         self.scan_lock = asyncio.Lock()
         self.approval_lock = asyncio.Lock()
+        self.summaries_paused_until = 0.0
 
     async def release_context(self, core, latest):
         source = getattr(self.upstream, "registry", {}).get(core, {}).get("repository", "").removesuffix(".git")
@@ -34,17 +35,22 @@ class Service:
             return {"status": "unavailable", **source_link}
         if not release:
             return {"status": "missing", **source_link}
-        revision = hashlib.sha256(json.dumps(["release-v2-nonthinking", release, getattr(self.config, "llm_model", "deepseek-flash")], sort_keys=True).encode()).hexdigest()
+        revision = hashlib.sha256(json.dumps(["release-v3", release], sort_keys=True).encode()).hexdigest()
         cached = self.state.release_summary(core, revision)
         if cached and cached.get("summary"):
             return cached
         summary = ""
         summary_status = "not_configured" if not self.config.llm_key else "provider_error"
-        if release["body"].strip() and self.config.llm_key and self.assistant:
+        if time.monotonic() < self.summaries_paused_until:
+            summary_status = "rate_limit"
+        elif release["body"].strip() and self.config.llm_key and self.assistant:
             try:
                 summary = await self.assistant.summarize_release(CORE_NAMES[core], release)
             except AssistantError as exc:
                 summary_status = exc.reason
+                if exc.reason == "rate_limit":
+                    # failed requests also count for the daily limit of the free models
+                    self.summaries_paused_until = time.monotonic() + 3 * 3600
             except Exception:
                 pass  # Release summaries must never block core checks.
         data = {k: v for k, v in release.items() if k != "body"}

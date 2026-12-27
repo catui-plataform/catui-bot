@@ -1,5 +1,6 @@
 import json
 import unittest
+import urllib.error
 from unittest.mock import MagicMock, patch
 
 from tools.review_core import review
@@ -22,8 +23,8 @@ class IntegrationReviewTests(unittest.TestCase):
         with patch("tools.review_core.urllib.request.urlopen", return_value=self.response(content)) as request:
             result = review(self.context(), "fixture-api-key")
         payload = json.loads(request.call_args.args[0].data)
-        self.assertEqual(payload["thinking"], {"type": "disabled"})
-        self.assertEqual(payload["model"], "deepseek-flash")
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertTrue(all(name.endswith(":free") for name in payload["models"]))
         self.assertNotIn("fixture-api-key", json.dumps(payload))
         self.assertNotIn("fixture-api-key", json.dumps(result))
         self.assertEqual(result["target"], self.context()["target"])
@@ -39,6 +40,15 @@ class IntegrationReviewTests(unittest.TestCase):
         with patch("tools.review_core.urllib.request.urlopen", return_value=self.response('')):
             result = review(self.context(), "fixture-key")
         self.assertEqual(result["decision"], "needs_review")
+
+    def test_busy_model_is_tried_again_and_a_refused_key_is_not(self):
+        good = self.response(json.dumps({"decision": "continue", "summary": "Fine"}))
+        busy = urllib.error.HTTPError("url", 429, "busy", {}, None)
+        refused = urllib.error.HTTPError("url", 401, "refused", {}, None)
+        with patch("tools.review_core.time.sleep"), patch("tools.review_core.urllib.request.urlopen", side_effect=[busy, good]):
+            self.assertEqual(review(self.context(), "fixture-key")["decision"], "continue")
+        with patch("tools.review_core.urllib.request.urlopen", side_effect=[refused, good]), self.assertRaises(urllib.error.HTTPError):
+            review(self.context(), "fixture-key")
 
     def test_context_patch_digest_ignores_windows_crlf_checkout(self):
         import hashlib, tempfile, time

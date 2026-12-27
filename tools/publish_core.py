@@ -95,7 +95,7 @@ if __name__ == "__main__":
     env = os.environ.copy()
     # Credentials stay in this publisher process and never appear in URLs or CLI arguments.
     token = env.pop("STORE_PUBLISH_TOKEN")
-    for name in ("APPROVAL_SIGNING_KEY", "DEEPSEEK_API_KEY", "DISCORD_TOKEN"):
+    for name in ("APPROVAL_SIGNING_KEY", "OPENROUTER_API_KEY", "DISCORD_TOKEN"):
         env.pop(name, None)
     env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
                GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + token).encode()).decode())

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
+from .openrouter import configured_models
 ROOT = Path(__file__).resolve().parents[1]
 CATUI_REPO = "catui-plataform/catui"
 STORE_REPO = "catui-plataform/catui-store"
@@ -16,7 +17,6 @@ DEFAULT_ISSUES_CHANNEL_ID = 1460650067139756165
 DEFAULT_RELEASE_CHANNEL_ID = 1461812248614928445
 DEFAULT_ISSUES_REPO = CATUI_REPO
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
-DEEPSEEK_MODEL = "deepseek-flash"
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class Config:
     github_token: str
     signing_key: str
     llm_key: str
-    llm_model: str
+    llm_models: tuple
     interval: int
     state_path: Path
     updates_enabled: bool
@@ -60,8 +60,8 @@ class Config:
         release_channel_id = int(release_channel_raw) if release_channel_raw.isdigit() else DEFAULT_RELEASE_CHANNEL_ID
         return cls(required("DISCORD_TOKEN"), snowflake("DISCORD_OWNER_ID"),
                    snowflake("DISCORD_GUILD_ID"), snowflake("DISCORD_CHANNEL_ID"),
-                   required("GITHUB_TOKEN"), key, os.environ.get("DEEPSEEK_API_KEY", "").strip(),
-                   DEEPSEEK_MODEL,
+                   required("GITHUB_TOKEN"), key, os.environ.get("OPENROUTER_API_KEY", "").strip(),
+                   configured_models(),
                    max(300, int(os.environ.get("CHECK_INTERVAL_SECONDS", "3600"))),
                    Path(os.environ.get("STATE_PATH", "data/bot.sqlite3")),
                    os.environ.get("CORE_UPDATES_ENABLED", "true").lower() == "true",

@@ -41,4 +41,4 @@ jobs:
     with:
       plan: ${{ needs.baseline.outputs.plan }}
     secrets:
-      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

@@ -94,7 +94,7 @@ def run(command=None):
     if command[0] not in EDITABLE:
         raise ValueError("Unsupported build helper")
     building = command == ["tools/build_core.py"]
-    enabled = bool(os.environ.get("DEEPSEEK_API_KEY")) and os.environ.get("AI_REPAIR_ENABLED", "true").lower() == "true"
+    enabled = bool(os.environ.get("OPENROUTER_API_KEY")) and os.environ.get("AI_REPAIR_ENABLED", "true").lower() == "true"
     attempts = max(1, min(10, int(os.environ.get("PYTHON_REPAIR_MAX_ATTEMPTS", "4")))) if enabled else 0
     history = []
     repairs_used = 0
