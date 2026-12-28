@@ -8,6 +8,8 @@ The bot also checks the releases of `catui-plataform/catui` every five minutes a
 
 The core status channel has one message with the consoles CATui runs, drawn like one of its screens (`catui_bot/poster.py`) in pictures of the shape Discord shows the largest. The button under them opens the list of the emulators for anyone in the server. It all comes from the store and the latest release, checked every ten minutes, and the bot edits its own message when something changes. The consoles that are not in the store yet are faded: the list is in `catui_bot/core_status.py`. The pictures in `assets/` are credited in `assets/credits.txt`.
 
+When the bot cannot post in one of these channels, or a check keeps failing for ten minutes, it says so in the private channel, with the permission that is missing, once for each problem and once when it is over.
+
 New commits on the main branch of `catui-plataform/catui` are checked every two minutes and posted to the commits channel, the ones of a push together in one card, with a button to their changes. Merges are left out, and a commit that was only rebased is not posted again.
 
 - `/cores-panel` - choose which cores to monitor.

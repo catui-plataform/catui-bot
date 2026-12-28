@@ -26,6 +26,7 @@ class State:
           CREATE TABLE IF NOT EXISTS announced_releases(
             repository TEXT NOT NULL, tag TEXT NOT NULL, announced INTEGER NOT NULL,
             PRIMARY KEY(repository, tag));
+          CREATE TABLE IF NOT EXISTS problems(name TEXT PRIMARY KEY, text TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS announced_commits(key TEXT PRIMARY KEY, announced INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS admins(user_id INTEGER PRIMARY KEY, added_at INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS thread_issues(
@@ -164,6 +165,17 @@ class State:
     def mark_commits(self, *keys):
         with self.db:
             self.db.executemany("INSERT OR IGNORE INTO announced_commits VALUES (?,?)", [(key, int(time.time())) for key in keys])
+
+    def problem(self, name):
+        """What was told about something that is failing, or an empty text."""
+        row = self.db.execute("SELECT text FROM problems WHERE name=?", (name,)).fetchone()
+        return row["text"] if row else ""
+
+    def set_problem(self, name, text):
+        with self.db:
+            self.db.execute("DELETE FROM problems WHERE name=?", (name,))
+            if text:
+                self.db.execute("INSERT INTO problems VALUES (?,?)", (name, text))
 
     def expire(self):
         for job in self.jobs("pending"):

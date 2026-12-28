@@ -121,6 +121,10 @@ def announcement_message(content):
     return {"embed": discord.Embed(description=content, color=0x5865F2)}
 
 
+class ChannelUnavailable(RuntimeError):
+    """The message says what to do, for the admins."""
+
+
 async def posted_texts(channel, bot_id):
     """What the bot posted lately. The state can be lost, and a send can time out after it worked."""
     texts = []
@@ -761,6 +765,7 @@ class Bot(discord.Client):
         self.last_chat = 0.0
         self.last_scan = float("-inf")
         self.last_release_scan = float("-inf")
+        self.failing_since = {}
         self.release_channel = None
         self.last_commit_scan = float("-inf")
         self.commits_channel = None
@@ -1294,9 +1299,6 @@ class Bot(discord.Client):
                 await self.close()
                 return
         self.control_channel = channel
-        self.release_channel = await self.announcement_channel(self.config.release_channel_id)
-        self.commits_channel = await self.announcement_channel(self.config.commits_channel_id)
-        self.status_channel = await self.announcement_channel(self.config.status_channel_id)
         owner = await self.discord_io.call(channel.guild.fetch_member, self.config.owner_id)
         if owner.bot or not channel.permissions_for(owner).view_channel:
             log.error("DISCORD_OWNER_ID must identify the human owner with access to the channel")
@@ -1305,21 +1307,20 @@ class Bot(discord.Client):
         self.private_ready = True
         log.info("Private control channel ready")
 
-    async def announcement_channel(self, channel_id):
+    async def announcement_channel(self, channel_id, *needs):
+        """needs: permissions besides seeing the channel and sending messages."""
         try:
             channel = await self.discord_io.call(self.fetch_channel, channel_id)
-        except DiscordRequestFailed:
-            log.warning("Announcements unavailable: could not open channel %s", channel_id)
-            return None
+        except DiscordRequestFailed as exc:
+            if exc.status not in {403, 404}:
+                raise
+            raise ChannelUnavailable(f"I cannot open <#{channel_id}>. Check that it exists and give me **View Channel** there.") from None
         if not isinstance(channel, discord.TextChannel) or channel.guild.id != self.config.guild_id:
-            log.warning("Announcements unavailable: channel %s is not a text channel of the server", channel_id)
-            return None
+            raise ChannelUnavailable(f"<#{channel_id}> is not a text channel of this server.")
         permissions = channel.permissions_for(channel.guild.me) if channel.guild.me else discord.Permissions.none()
-        if not permissions.send_messages:
-            log.warning("Announcements unavailable: no permission to send in channel %s", channel_id)
-            return None
-        if not permissions.embed_links:
-            log.warning("Channel %s needs the Embed Links permission to show commits and long releases", channel_id)
+        missing = [name.replace("_", " ").title() for name in ("view_channel", "send_messages", *needs) if not getattr(permissions, name)]
+        if missing:
+            raise ChannelUnavailable(f"I cannot post in <#{channel_id}>. Give me **{', '.join(missing)}** there.")
         return channel
 
     async def on_guild_channel_update(self, before, after):
@@ -1428,14 +1429,11 @@ class Bot(discord.Client):
             self.state.mark_announced(CATUI_REPO, "", *(release["tag"] for release in releases))
             log.info("Release watcher started with %d existing releases; they will not be posted", len(releases))
             return
+        self.release_channel = self.release_channel or await self.announcement_channel(self.config.release_channel_id)
         # by tag, not by date: publishing a release again gives it a new id and date
         new = [release for release in releases if release["tag"].lower() not in announced]
         for release in sorted(new, key=lambda release: (release["published_at"], release["id"])):
             tag = release["tag"]
-            if self.release_channel is None:
-                self.release_channel = await self.announcement_channel(self.config.release_channel_id)
-                if self.release_channel is None:
-                    return
             if any(mentions_release(text, tag) for text in await posted_texts(self.release_channel, self.user.id)):
                 log.info("CATui release %s is already in the channel", tag)
             else:
@@ -1454,12 +1452,9 @@ class Bot(discord.Client):
             return
         # the older half is left out: removing commits from the branch brings old ones into the list
         new = [commit for commit in commits[:50] if commit["key"] not in announced]
+        self.commits_channel = self.commits_channel or await self.announcement_channel(self.config.commits_channel_id, "embed_links")
         if not new:
             return
-        if self.commits_channel is None:
-            self.commits_channel = await self.announcement_channel(self.config.commits_channel_id)
-            if self.commits_channel is None:
-                return
         posted = "\n".join(await posted_texts(self.commits_channel, self.user.id))
         # the button of a post has the newest commit in it, so the older ones went with it
         delivered = next((index for index, commit in enumerate(new) if commit["sha"] in posted), len(new))
@@ -1507,10 +1502,8 @@ class Bot(discord.Client):
 
     async def update_core_status(self):
         board, _ = await self.load_status_board()
-        if self.status_channel is None:
-            self.status_channel = await self.announcement_channel(self.config.status_channel_id)
-            if self.status_channel is None:
-                return
+        self.status_channel = self.status_channel or await self.announcement_channel(
+            self.config.status_channel_id, "attach_files", "read_message_history")
         # found in the channel instead of remembered, so a deleted message comes back and a lost state repeats nothing
         posted = [(message, is_poster(message.components)) async for message in self.status_channel.history(limit=100)
                   if message.author.id == self.user.id]
@@ -1546,7 +1539,35 @@ class Bot(discord.Client):
             await step()
         except Exception as exc:
             status = getattr(exc, "status", None)
-            log.warning("%s failed: %s%s", name, type(exc).__name__, f" (HTTP {status})" if status else "")
+            reason = f"{type(exc).__name__}{f' (HTTP {status})' if status else ''}"
+            log.warning("%s failed: %s", name, exc if isinstance(exc, ChannelUnavailable) else reason)
+            if isinstance(exc, (DiscordRequestFailed, discord.HTTPException)):
+                # looked up again, since the permissions may have changed
+                self.release_channel = self.commits_channel = self.status_channel = None
+            since = self.failing_since.setdefault(name, time.monotonic())
+            if isinstance(exc, ChannelUnavailable):
+                await self.tell_problem(name, str(exc))
+            elif time.monotonic() - since >= 600:
+                await self.tell_problem(name, f"It has been failing for a while: {reason}. The log of the bot has the details.")
+        else:
+            self.failing_since.pop(name, None)
+            await self.tell_problem(name, "")
+
+    async def tell_problem(self, name, text):
+        """In the private channel, once for each problem and once when it is over."""
+        told = self.state.problem(name)
+        if text == told or not self.private_ready:
+            return
+        if text:
+            embed = card(f"{name}: needs attention", f"{text}\nI will keep trying.", 0xFEE75C)
+        else:
+            embed = card(f"{name}: working again", "Nothing else to do.", 0x57F287)
+        try:
+            await self.discord_io.call(self.control_channel.send, embed=embed)
+        except DiscordRequestFailed as exc:
+            log.warning("Could not tell the admins about %s: %s", name, type(exc).__name__)
+            return
+        self.state.set_problem(name, text)
 
     @tasks.loop(seconds=10)
     async def monitor(self):
@@ -1559,10 +1580,10 @@ class Bot(discord.Client):
         now = time.monotonic()
         if now - self.last_release_scan >= 300:
             self.last_release_scan = now
-            await self.run_step("Release check", self.check_catui_releases)
+            await self.run_step("Release announcements", self.check_catui_releases)
         if now - self.last_commit_scan >= 120:
             self.last_commit_scan = now
-            await self.run_step("Commit check", self.check_catui_commits)
+            await self.run_step("Commit announcements", self.check_catui_commits)
         if now - self.last_status_scan >= 600:
             self.last_status_scan = now
             await self.run_step("Core status", self.update_core_status)

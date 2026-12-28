@@ -12,6 +12,10 @@ log = logging.getLogger("catui")
 class DiscordRequestFailed(RuntimeError):
     """A transport failure without response bodies, URLs, or credentials."""
 
+    def __init__(self, message="Discord request failed", status=None):
+        super().__init__(message)
+        self.status = status
+
 
 class DiscordUnavailable(DiscordRequestFailed):
     pass
@@ -57,7 +61,7 @@ class DiscordIO:
                 self.block(getattr(exc.response, "headers", {}).get("Retry-After"))
                 raise DiscordUnavailable("Discord rate limit; outbound requests paused") from None
             log.warning("Discord request failed: HTTP %s, code %s", exc.status, exc.code)
-            raise DiscordRequestFailed("Discord request failed") from None
+            raise DiscordRequestFailed(status=exc.status) from None
         except discord.RateLimited as exc:
             self.block(exc.retry_after)
             raise DiscordUnavailable("Discord rate limit; outbound requests paused") from None
