@@ -35,7 +35,8 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         cards = status_cards(catalog(
             item("eden_standalone", "Eden", "Switch", category="seamless"), item("shadps4_standalone", "shadPS4", "ps4", category="seamless"),
             item("snes9x", "Snes9x", "SNES"), item("pcsx2", "PCSX2", "PS2"), item("flycast", "Flycast", "Dreamcast"),
-            item("ffmpeg", "FFmpeg", "", category="tools")), RELEASE, {"pcsx2": "<:pcsx2:1>", "eden": "<:eden:2>"})
+            item("ffmpeg", "FFmpeg", "", category="tools")), RELEASE,
+            {"store/windows/x86_64/cores/pcsx2": "<:pcsx2:1>", "store/windows/x86_64/seamless/eden": "<:eden:2>"})
         self.assertEqual(len(cards), 1)
         self.assertEqual(card_contents(cards[0].children), [
             "## CATui for Windows\n-# Build 1.0.1 // x86_64",
@@ -58,17 +59,21 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(card_contents(card.children)[2] == "`NES     ` Mesen\n`Saturn  ` New Core")
 
     async def test_card_read_back_is_the_same(self):
-        card = status_cards(catalog(item("mesen", "Mesen", "NES")), RELEASE, {"mesen": "<:mesen:1>"})[0]
+        card = status_cards(catalog(item("mesen", "Mesen", "NES")), RELEASE, {"store/windows/x86_64/cores/mesen": "<:mesen:1>"})[0]
         self.assertTrue(card.has_components_v2())
         self.assertEqual(card_contents(received(card)), card_contents(card.children))
         self.assertIsNone(card_platform([]))
         self.assertIsNone(card_platform(["something else"]))
 
     def test_icon_sources(self):
-        fallback = (CATUI_REPO, "assets/cores/big/rpcs3.png")
-        self.assertEqual(icon_sources(item("rpcs3_standalone", "RPCS3", "PS3", category="seamless", icon="icon.svg")), [fallback])
-        self.assertEqual(icon_sources(item("rpcs3_standalone", "RPCS3", "PS3", category="seamless")),
-                         [(STORE_REPO, "store/windows/x86_64/seamless/rpcs3/icon.png"), fallback])
+        fallback = ("rpcs3", CATUI_REPO, "assets/cores/big/rpcs3.png")
+        path = "store/windows/x86_64/seamless/rpcs3/icon"
+        files = {f"{path}.svg": ("a" * 40, 10), f"{path}.png": ("b" * 40, 10)}
+        svg, png = (item("rpcs3_standalone", "RPCS3", "PS3", category="seamless", icon=f"icon.{kind}") for kind in ("svg", "png"))
+        self.assertEqual(icon_sources(svg, files), [fallback])
+        self.assertEqual(icon_sources(png, files), [("rpcs3_bbbbbbbb", STORE_REPO, f"{path}.png"), fallback])
+        self.assertEqual(icon_sources(png, {}), [fallback])
+        self.assertEqual(icon_sources(png, {f"{path}.png": ("b" * 40, 256 * 1024 + 1)}), [fallback])
 
 
 class UpdateTests(unittest.IsolatedAsyncioTestCase):
@@ -92,14 +97,16 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
                 yield message
 
         async def create(*, name, image):
-            return discord.PartialEmoji(name=name, id=len(name))
+            return discord.PartialEmoji(name=name, id=1)
 
         self.bot.discord_io = MagicMock(ready=True, call=call)
         self.bot.status_channel = SimpleNamespace(send=send, history=history)
         self.bot.fetch_application_emojis = AsyncMock(return_value=[])
         self.bot.create_application_emoji = AsyncMock(side_effect=create)
-        self.upstream = SimpleNamespace(content=AsyncMock(), catui_release=AsyncMock(return_value=RELEASE), file=AsyncMock(return_value=b"png"))
+        self.upstream = SimpleNamespace(content=AsyncMock(), catui_release=AsyncMock(return_value=RELEASE), file=AsyncMock(return_value=b"png"),
+                                        store_files=AsyncMock())
         self.bot.service = SimpleNamespace(upstream=self.upstream)
+        self.sha = "a" * 40
         self.windows = [item("mesen", "Mesen", "NES")]
         self.linux = [item("mesen", "Mesen", "NES", platform="linux")]
 
@@ -119,6 +126,7 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
 
     async def update(self):
         self.upstream.content.return_value = catalog(*self.windows, *self.linux)
+        self.upstream.store_files.return_value = {f"store/{platform}/x86_64/cores/mesen/icon.png": (self.sha, 10) for platform in ("windows", "linux")}
         await self.bot.update_core_status()
 
     async def test_cards_are_posted_once_and_only_the_changed_one_is_edited(self):
@@ -142,7 +150,7 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
     async def test_posted_card_with_buttons_loses_them(self):
         await self.update()
         buttons = discord.ui.ActionRow(discord.ui.Button(label="Store", url="https://example.com"))
-        old = status_cards(catalog(*self.windows), RELEASE, self.bot.core_icons)[0]
+        old = status_cards(catalog(*self.windows), RELEASE, {"store/windows/x86_64/cores/mesen": "<:mesen_aaaaaaaa:1>"})[0]
         old.children[0].add_item(buttons)
         self.posts[0].components = received(old)
         await self.update()
@@ -165,19 +173,27 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
             await self.update()
         self.assertEqual(self.posts, [])
 
-    async def test_icons_are_uploaded_once(self):
+    async def test_icons_are_uploaded_once_and_again_when_they_change(self):
         await self.update()
         await self.update()
         self.bot.create_application_emoji.assert_awaited_once()
-        self.assertIn("<:mesen:5> Mesen", card_contents(self.posts[0].components)[2])
+        self.assertIn("<:mesen_aaaaaaaa:1> Mesen", card_contents(self.posts[0].components)[2])
+        self.sha = "b" * 40
+        await self.update()
+        self.assertEqual((self.bot.create_application_emoji.await_count, len(self.posts), self.edits), (2, 2, 2))
+        self.assertIn("<:mesen_bbbbbbbb:1> Mesen", card_contents(self.posts[0].components)[2])
 
-    async def test_icon_too_big_or_missing_uses_the_one_of_catui(self):
-        self.linux = []
-        for first in (b"x" * (256 * 1024 + 1), RemoteError("missing", 404)):
-            self.bot.core_icons = None
-            self.upstream.file = AsyncMock(side_effect=[first, b"png"])
-            self.assertEqual(await self.bot.load_core_icons(catalog(*self.windows)), {"mesen": "<:mesen:5>"})
-            self.assertEqual(self.upstream.file.call_args.args, (CATUI_REPO, "assets/cores/big/mesen.png"))
+    async def test_icons_already_uploaded_are_used(self):
+        self.bot.fetch_application_emojis.return_value = [discord.PartialEmoji(name="mesen_aaaaaaaa", id=9)]
+        await self.update()
+        self.bot.create_application_emoji.assert_not_awaited()
+        self.assertIn("<:mesen_aaaaaaaa:9>", card_contents(self.posts[0].components)[2])
+
+    async def test_icon_that_cannot_be_read_uses_the_one_of_catui(self):
+        self.upstream.file = AsyncMock(side_effect=[RemoteError("missing", 404), b"png"])
+        await self.update()
+        self.assertEqual(self.upstream.file.call_args.args, (CATUI_REPO, "assets/cores/big/mesen.png"))
+        self.assertIn("<:mesen:1> Mesen", card_contents(self.posts[0].components)[2])
 
     async def test_card_goes_without_an_icon_that_fails(self):
         self.bot.create_application_emoji = AsyncMock(side_effect=DiscordRequestFailed())
@@ -192,6 +208,7 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
         try:
             self.bot.service = SimpleNamespace(upstream=self.upstream)
             self.upstream.content.return_value = catalog(*self.windows, *self.linux)
+            self.upstream.store_files.return_value = {}
             command = self.bot.tree.get_command("status-preview", guild=discord.Object(id=self.bot.config.guild_id))
             followup = AsyncMock()
             await command.callback(SimpleNamespace(response=SimpleNamespace(defer=AsyncMock()), followup=SimpleNamespace(send=followup)))

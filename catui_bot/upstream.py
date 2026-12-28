@@ -26,6 +26,10 @@ class Upstream:
     async def content(self, path, ref="main"):
         return json.loads(await self.file(STORE_REPO, path, ref))
 
+    async def store_files(self):
+        data = await self.http.json(f"https://api.github.com/repos/{STORE_REPO}/git/trees/main?recursive=1")
+        return {entry["path"]: (entry["sha"], entry["size"]) for entry in data["tree"] if entry["type"] == "blob"}
+
     async def store_head(self):
         data = await self.http.json(f"https://api.github.com/repos/{STORE_REPO}/git/ref/heads/main")
         return data["object"]["sha"]

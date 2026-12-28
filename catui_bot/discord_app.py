@@ -11,7 +11,7 @@ from discord import app_commands
 from discord.ext import tasks
 from .commits import commits_message
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
-from .core_status import card_contents, card_platform, core_name, icon_sources, listed, status_cards
+from .core_status import card_contents, card_platform, folder, icon_sources, listed, status_cards
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
 from .release_notes import MESSAGE_LIMIT, format_release, mentions_release
@@ -1463,30 +1463,31 @@ class Bot(discord.Client):
             log.info("Published %d CATui commits", len(missing))
         self.state.mark_commits(*(commit["key"] for commit in new))
 
+    async def core_icon(self, sources):
+        """The emoji of the first source that works, uploaded if the bot does not have it yet."""
+        for name, repository, path in sources:
+            if name in self.core_icons:
+                return self.core_icons[name]
+            if name in self.failed_icons:
+                continue
+            try:
+                image = await self.service.upstream.file(repository, path)
+                emoji = await self.discord_io.call(self.create_application_emoji, name=name, image=image)
+            except DiscordUnavailable:
+                raise  # a rate limit says nothing about the icon
+            except (RemoteError, DiscordRequestFailed) as exc:
+                log.warning("Could not use %s as an icon: %s", path, type(exc).__name__)
+                self.failed_icons.add(name)  # until the bot restarts
+                continue
+            self.core_icons[name] = str(emoji)
+            return self.core_icons[name]
+        return ""
+
     async def load_core_icons(self, catalog):
-        """The icons of the cores as emojis of the bot, the missing ones uploaded."""
         if self.core_icons is None:
             self.core_icons = {emoji.name: str(emoji) for emoji in await self.discord_io.call(self.fetch_application_emojis)}
-        for item in listed(catalog):
-            name = core_name(item)
-            if name in self.core_icons or name in self.failed_icons:
-                continue
-            for repository, path in icon_sources(item):
-                try:
-                    image = await self.service.upstream.file(repository, path)
-                    if not image or len(image) > 256 * 1024:
-                        continue
-                    emoji = await self.discord_io.call(self.create_application_emoji, name=name, image=image)
-                except DiscordUnavailable:
-                    raise  # a rate limit says nothing about the icon
-                except (RemoteError, DiscordRequestFailed) as exc:
-                    log.warning("Could not use %s as an icon: %s", path, type(exc).__name__)
-                    continue
-                self.core_icons[name] = str(emoji)
-                break
-            else:
-                self.failed_icons.add(name)  # until the bot restarts
-        return self.core_icons
+        files = await self.service.upstream.store_files()
+        return {folder(item): await self.core_icon(icon_sources(item, files)) for item in listed(catalog)}
 
     async def core_status_cards(self):
         async with self.status_lock:

@@ -18,8 +18,11 @@ NAME_WIDTH = max(map(len, SYSTEMS.values()))
 
 
 def core_name(item):
-    """The same for the core and the standalone emulator, which share the icon."""
     return item["id"].removesuffix("_standalone")
+
+
+def folder(item):
+    return f"store/{item['platform']}/{item['architecture']}/{item['category']}/{core_name(item)}"
 
 
 def listed(catalog):
@@ -31,13 +34,13 @@ def _entries(items, icons):
     placed = [(*ORDER.get(item["system"].upper(), (len(ORDER), item["system"])), item) for item in items]
     lines = []
     for _, name, item in sorted(placed, key=lambda entry: entry[:2]):
-        icon = icons.get(core_name(item))
+        icon = icons.get(folder(item))
         lines.append(f"`{name:<{NAME_WIDTH}}` " + (f"{icon} " if icon else "") + item["title"])
     return "\n".join(lines)
 
 
 def status_cards(catalog, release, icons):
-    """A card for each platform of the store. icons: core name -> emoji."""
+    """A card for each platform of the store. icons: folder of a core -> emoji."""
     targets = {}
     for item in listed(catalog):
         targets.setdefault((item["platform"], item["architecture"]), []).append(item)
@@ -74,11 +77,14 @@ def card_platform(contents):
     return (title, details.rpartition(" // ")[2]) if title.startswith("## CATui for ") else None
 
 
-def icon_sources(item):
-    """Where the icon of a core can be, as (repository, path); Discord takes no SVG."""
-    sources = [(CATUI_REPO, f"assets/cores/big/{core_name(item)}.png")]
-    icon = str(item.get("iconFile") or "")
-    if icon.lower().endswith(".png") and "/" not in icon:
-        folder = f"store/{item['platform']}/{item['architecture']}/{item['category']}/{core_name(item)}"
-        sources.insert(0, (STORE_REPO, f"{folder}/{icon}"))
+def icon_sources(item, files):
+    """Where the icon of a core can be, as (emoji name, repository, path). files: path -> (sha, size) of the store."""
+    name = core_name(item)
+    sources = [(name, CATUI_REPO, f"assets/cores/big/{name}.png")]
+    path = f"{folder(item)}/{item.get('iconFile') or ''}"
+    sha, size = files.get(path, ("", 0))
+    # Discord takes no SVG and nothing over 256 KB
+    if path.lower().endswith(".png") and 0 < size <= 256 * 1024:
+        # with the sha in the name, an icon changed in the store is a new emoji
+        sources.insert(0, (f"{name}_{sha[:8]}", STORE_REPO, path))
     return sources
