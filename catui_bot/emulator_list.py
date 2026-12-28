@@ -10,7 +10,7 @@ MOST_TEXT, MOST_PARTS = 4000, 5
 
 
 def _line(emulator, emoji=""):
-    return f"{emoji} **{emulator.title}** {' '.join(f'`{label}`' for label in emulator.consoles)}".strip()
+    return f"{emoji} {emulator.title} {' '.join(f'`{label}`' for label in emulator.consoles)}".strip()
 
 
 def list_texts(board, emojis):

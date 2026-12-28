@@ -55,7 +55,7 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(full.emulators["mgba"].consoles, ["GBA", "GB", "GBC"])
         self.assertEqual((full.version, full.unreleased, full.note), ("1.0.1", ["android"], "No keys or BIOS bundled // android in development"))
         self.assertEqual([(family, [emulator.title for emulator in emulators]) for family, emulators in full.by_family()],
-                         [("PlayStation", ["PCSX2", "shadPS4"]), ("Nintendo", ["Dolphin", "Eden", "Eglantine", "Lichii", "mGBA"]), ("Sega", ["Genesis Plus GX"])])
+                         [("Nintendo", ["Dolphin", "Eden", "Eglantine", "Lichii", "mGBA"]), ("PlayStation", ["PCSX2", "shadPS4"]), ("Sega", ["Genesis Plus GX"])])
 
     def test_every_console_has_its_drawing(self):
         self.assertEqual(len({label for label, _, _, _ in CONSOLES}), len(CONSOLES))
@@ -130,13 +130,13 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         window = EmulatorList(self.board, self.emojis).to_dict()
         self.assertEqual(window["title"], "Emulators")
         parts = [part["content"] for part in window["components"]]
-        self.assertEqual(parts[0], "### PlayStation\n<:pcsx2:5> **PCSX2** `PS2`\n**shadPS4** `PS4`")
-        self.assertIn("\n**mGBA** `GBA` `GB` `GBC`", parts[1])
+        self.assertEqual(parts[1], "### PlayStation\n<:pcsx2:5> PCSX2 `PS2`\nshadPS4 `PS4`")
+        self.assertIn("\nmGBA `GBA` `GB` `GBC`", parts[0])
         self.assertEqual(len(parts), 3)
 
     async def test_long_list_still_fits_a_window(self):
         emoji = discord.PartialEmoji(name="a_long_name_12345678", id=1234567890123456789)
-        for count, words in ((30, "78:1234567890123456789> **Core 029** `SNES`"), (300, "**Core 010** `SNES`"), (300, "more")):
+        for count, words in ((30, "78:1234567890123456789> Core 029 `SNES`"), (300, "Core 010 `SNES`"), (300, "more")):
             full = board([*STORE, *(item(f"core{n}", f"Core {n:03d}", "SNES") for n in range(count))])
             texts = list_texts(full, {icon: emoji for icon in full.icons()})
             self.assertLessEqual(sum(map(len, texts)), MOST_TEXT)

@@ -105,14 +105,12 @@ class Board:
         return " // ".join([NOTE, *(f"{system} in development" for system in self.unreleased)])
 
     def by_family(self):
-        """[(family, emulators)], each emulator once, in the order of the consoles."""
-        families, listed = {}, set()
-        for label, _, _, family in self.consoles:
-            for emulator in self.of_console(label):
-                if emulator.id not in listed:
-                    listed.add(emulator.id)
-                    families.setdefault(family, []).append(emulator)
-        return list(families.items())
+        """[(family, emulators)] in alphabetical order, each emulator once, in the family of its first console."""
+        family_of = {label: family for label, _, _, family in self.consoles}
+        families = {}
+        for emulator in self.emulators.values():
+            families.setdefault(family_of[emulator.consoles[0]], []).append(emulator)
+        return sorted(families.items(), key=lambda pair: (pair[0] == "Others", pair[0]))
 
     @property
     def filename(self):
