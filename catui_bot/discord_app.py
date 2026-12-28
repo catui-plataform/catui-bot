@@ -9,6 +9,7 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import tasks
+from .commits import commits_embed
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
@@ -116,18 +117,16 @@ def announcement_message(content):
     return {"embed": discord.Embed(description=content, color=0x5865F2)}
 
 
-async def release_already_posted(channel, bot_id, tag):
-    """The channel is the last word: the state can be lost, and a send can time out after it worked."""
+async def posted_texts(channel, bot_id):
+    """What the bot posted lately. The state can be lost, and a send can time out after it worked."""
+    texts = []
     try:
         async for message in channel.history(limit=50):
-            if message.author.id != bot_id:
-                continue
-            texts = [message.content or "", *(embed.description or "" for embed in message.embeds)]
-            if any(mentions_release(text, tag) for text in texts):
-                return True
+            if message.author.id == bot_id:
+                texts += [message.content or "", *(embed.description or "" for embed in message.embeds)]
     except discord.HTTPException as exc:
-        log.warning("Could not read the release channel history: HTTP %s", exc.status)
-    return False
+        log.warning("Could not read the history of channel %s: HTTP %s", channel.id, exc.status)
+    return texts
 
 
 def stage_percentage(stage_text):
@@ -538,7 +537,7 @@ class OwnerTree(app_commands.CommandTree):
                 return False
             return True
 
-        if cmd_name == "release":
+        if cmd_name in {"release", "commit-preview"}:
             return True
 
         if self.client.allowed(interaction.user.id, interaction.guild_id, interaction.channel_id):
@@ -758,6 +757,8 @@ class Bot(discord.Client):
         self.last_scan = float("-inf")
         self.last_release_scan = float("-inf")
         self.release_channel = None
+        self.last_commit_scan = float("-inf")
+        self.commits_channel = None
 
     def allowed(self, user, guild, channel):
         return self.private_ready and authorized(user, guild, channel, self.config, self.state)
@@ -1233,6 +1234,16 @@ class Bot(discord.Client):
             view.add_item(publish_btn)
             await self.discord_io.call(interaction.followup.send, **message, view=view, ephemeral=True)
 
+        @self.tree.command(name="commit-preview", description="See how the latest CATui commits look in the commits channel", guild=guild)
+        @app_commands.describe(count="How many commits to show together, as in one push (defaults to 3)")
+        async def commit_preview_cmd(interaction: discord.Interaction, count: app_commands.Range[int, 1, 20] = 3):
+            await self.discord_io.call(interaction.response.defer, ephemeral=True)
+            commits = (await self.service.upstream.catui_commits())[:count]
+            if not commits:
+                await self.discord_io.call(interaction.followup.send, "There are no commits to show.", ephemeral=True)
+                return
+            await self.discord_io.call(interaction.followup.send, embed=commits_embed(commits), ephemeral=True)
+
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
             self.add_view(Proposal(self, job["id"]))
@@ -1264,7 +1275,8 @@ class Bot(discord.Client):
                 await self.close()
                 return
         self.control_channel = channel
-        await self.resolve_release_channel()
+        self.release_channel = await self.announcement_channel(self.config.release_channel_id)
+        self.commits_channel = await self.announcement_channel(self.config.commits_channel_id)
         owner = await self.discord_io.call(channel.guild.fetch_member, self.config.owner_id)
         if owner.bot or not channel.permissions_for(owner).view_channel:
             log.error("DISCORD_OWNER_ID must identify the human owner with access to the channel")
@@ -1273,20 +1285,22 @@ class Bot(discord.Client):
         self.private_ready = True
         log.info("Private control channel ready")
 
-    async def resolve_release_channel(self):
-        self.release_channel = None
+    async def announcement_channel(self, channel_id):
         try:
-            channel = await self.discord_io.call(self.fetch_channel, self.config.release_channel_id)
+            channel = await self.discord_io.call(self.fetch_channel, channel_id)
         except DiscordRequestFailed:
-            log.warning("CATui release announcements unavailable: could not open channel %s", self.config.release_channel_id)
-            return
+            log.warning("Announcements unavailable: could not open channel %s", channel_id)
+            return None
         if not isinstance(channel, discord.TextChannel) or channel.guild.id != self.config.guild_id:
-            log.warning("CATui release announcements unavailable: channel %s is not a text channel of the server", self.config.release_channel_id)
-            return
-        if channel.guild.me is None or not channel.permissions_for(channel.guild.me).send_messages:
-            log.warning("CATui release announcements unavailable: no permission to send in channel %s", self.config.release_channel_id)
-            return
-        self.release_channel = channel
+            log.warning("Announcements unavailable: channel %s is not a text channel of the server", channel_id)
+            return None
+        permissions = channel.permissions_for(channel.guild.me) if channel.guild.me else discord.Permissions.none()
+        if not permissions.send_messages:
+            log.warning("Announcements unavailable: no permission to send in channel %s", channel_id)
+            return None
+        if not permissions.embed_links:
+            log.warning("Channel %s needs the Embed Links permission to show commits and long releases", channel_id)
+        return channel
 
     async def on_guild_channel_update(self, before, after):
         if after.id == self.config.channel_id:
@@ -1399,16 +1413,39 @@ class Bot(discord.Client):
         for release in sorted(new, key=lambda release: (release["published_at"], release["id"])):
             tag = release["tag"]
             if self.release_channel is None:
-                await self.resolve_release_channel()
+                self.release_channel = await self.announcement_channel(self.config.release_channel_id)
                 if self.release_channel is None:
                     return
-            if await release_already_posted(self.release_channel, self.user.id, tag):
+            if any(mentions_release(text, tag) for text in await posted_texts(self.release_channel, self.user.id)):
                 log.info("CATui release %s is already in the channel", tag)
             else:
                 content = format_release(tag, release["name"], release["body"])
                 await self.discord_io.call(self.release_channel.send, **announcement_message(content))
                 log.info("Published CATui release announcement for %s", tag)
             self.state.mark_announced(CATUI_REPO, tag)
+
+    async def check_catui_commits(self):
+        commits = await self.service.upstream.catui_commits()
+        announced = self.state.announced_commits()
+        if not announced:
+            # the empty key marks the baseline as taken even without commits
+            self.state.mark_commits("", *(commit["key"] for commit in commits))
+            log.info("Commit watcher started with %d existing commits; they will not be posted", len(commits))
+            return
+        # the older half is left out: removing commits from the branch brings old ones into the list
+        new = [commit for commit in commits[:50] if commit["key"] not in announced]
+        if not new:
+            return
+        if self.commits_channel is None:
+            self.commits_channel = await self.announcement_channel(self.config.commits_channel_id)
+            if self.commits_channel is None:
+                return
+        posted = "\n".join(await posted_texts(self.commits_channel, self.user.id))
+        missing = [commit for commit in new if commit["url"] not in posted]
+        if missing:
+            await self.discord_io.call(self.commits_channel.send, embed=commits_embed(missing))
+            log.info("Published %d CATui commits", len(missing))
+        self.state.mark_commits(*(commit["key"] for commit in new))
 
     async def scan_cores(self):
         report = await self.service.scan()
@@ -1441,6 +1478,9 @@ class Bot(discord.Client):
         if now - self.last_release_scan >= 300:
             self.last_release_scan = now
             await self.run_step("Release check", self.check_catui_releases)
+        if now - self.last_commit_scan >= 120:
+            self.last_commit_scan = now
+            await self.run_step("Commit check", self.check_catui_commits)
         if now - self.last_recovery_check >= 60:
             self.last_recovery_check = now
             await self.run_step("Build recovery", self.service.resume_after_update)

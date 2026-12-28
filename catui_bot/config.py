@@ -15,6 +15,7 @@ CORE_NAMES = {"pcsx2": "PCSX2", "eden": "Eden", "rpcs3": "RPCS3", "shadps4": "sh
               "ppsspp": "PPSSPP", "cemu": "Cemu", "flycast": "Flycast"}
 DEFAULT_ISSUES_CHANNEL_ID = 1460650067139756165
 DEFAULT_RELEASE_CHANNEL_ID = 1461812248614928445
+DEFAULT_COMMITS_CHANNEL_ID = 1586971843292700792
 DEFAULT_ISSUES_REPO = CATUI_REPO
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 
@@ -35,6 +36,7 @@ class Config:
     issues_channel_id: int = DEFAULT_ISSUES_CHANNEL_ID
     issues_repo: str = DEFAULT_ISSUES_REPO
     release_channel_id: int = DEFAULT_RELEASE_CHANNEL_ID
+    commits_channel_id: int = DEFAULT_COMMITS_CHANNEL_ID
 
     @classmethod
     def load(cls):
@@ -58,6 +60,8 @@ class Config:
         issues_repo = os.environ.get("ISSUES_REPO", "").strip() or DEFAULT_ISSUES_REPO
         release_channel_raw = os.environ.get("RELEASE_CHANNEL_ID", "").strip()
         release_channel_id = int(release_channel_raw) if release_channel_raw.isdigit() else DEFAULT_RELEASE_CHANNEL_ID
+        commits_channel_raw = os.environ.get("COMMITS_CHANNEL_ID", "").strip()
+        commits_channel_id = int(commits_channel_raw) if commits_channel_raw.isdigit() else DEFAULT_COMMITS_CHANNEL_ID
         return cls(required("DISCORD_TOKEN"), snowflake("DISCORD_OWNER_ID"),
                    snowflake("DISCORD_GUILD_ID"), snowflake("DISCORD_CHANNEL_ID"),
                    required("GITHUB_TOKEN"), key, os.environ.get("OPENROUTER_API_KEY", "").strip(),
@@ -67,4 +71,5 @@ class Config:
                    os.environ.get("CORE_UPDATES_ENABLED", "true").lower() == "true",
                    issues_channel_id,
                    issues_repo,
-                   release_channel_id)
+                   release_channel_id,
+                   commits_channel_id)

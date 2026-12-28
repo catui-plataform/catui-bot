@@ -6,11 +6,14 @@ Checks upstream commits against the source bases in the CATui store, shows the l
 
 The bot also checks the releases of `catui-plataform/catui` every five minutes and posts new ones to the announcement channel, always as a single message laid out from the release notes themselves. Each tag is posted once: it is recorded in the state database and looked for in the channel before posting, so restarts and releases published again do not repeat. On the first start, the existing releases are recorded without posting. Cores live in `catui-plataform/catui-store`.
 
+New commits on the main branch of `catui-plataform/catui` are checked every two minutes and posted to the commits channel, the ones of a push together in one card, grouped by area. Merges are left out, and a commit that was only rebased is not posted again.
+
 - `/cores-panel` - choose which cores to monitor.
 - `/cores-check` - check commits and review available updates.
 - `/chat` - talk to the CATui assistant.
 - `/issue` - convert a Discord issue gallery post into a simplified GitHub issue on `catui-plataform/catui` (supports optional message IDs / links for screenshots and extra comments).
 - `/release` - format the latest CATui release into the official Discord release announcement template.
+- `/commit-preview` - see, only you, how the latest commits look in the commits channel.
 - `/admin-add` - add an administrator to the bot (Owner only).
 - `/admin-remove` - remove an administrator from the bot (Owner only).
 - `/admins` - list current bot administrators.

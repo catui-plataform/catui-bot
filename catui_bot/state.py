@@ -26,6 +26,7 @@ class State:
           CREATE TABLE IF NOT EXISTS announced_releases(
             repository TEXT NOT NULL, tag TEXT NOT NULL, announced INTEGER NOT NULL,
             PRIMARY KEY(repository, tag));
+          CREATE TABLE IF NOT EXISTS announced_commits(key TEXT PRIMARY KEY, announced INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS admins(user_id INTEGER PRIMARY KEY, added_at INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS thread_issues(
             thread_id INTEGER PRIMARY KEY,
@@ -156,6 +157,13 @@ class State:
         with self.db:
             self.db.executemany("INSERT OR IGNORE INTO announced_releases VALUES (?,?,?)",
                                 [(repository, tag.lower(), int(time.time())) for tag in tags])
+
+    def announced_commits(self):
+        return {row["key"] for row in self.db.execute("SELECT key FROM announced_commits")}
+
+    def mark_commits(self, *keys):
+        with self.db:
+            self.db.executemany("INSERT OR IGNORE INTO announced_commits VALUES (?,?)", [(key, int(time.time())) for key in keys])
 
     def expire(self):
         for job in self.jobs("pending"):

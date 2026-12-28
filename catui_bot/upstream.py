@@ -3,6 +3,7 @@ import json
 import re
 import time
 from urllib.parse import quote
+from .commits import commit_from_github
 from .config import BOT_REPO, CATUI_REPO, CORE_IDS, ROOT, STORE_REPO
 from .http import RemoteError
 from .release_notes import release_url
@@ -286,6 +287,13 @@ class Upstream:
             "url": release_url(tag),
             "published_at": str(data.get("published_at") or "")
         }
+
+    async def catui_commits(self, count=100):
+        """Commits of the main branch, from the newest to the oldest, without merges."""
+        data = await self.http.json(f"https://api.github.com/repos/{CATUI_REPO}/commits?per_page={count}")
+        if not isinstance(data, list):
+            raise ValueError("GitHub returned an invalid commit list")
+        return [commit for commit in map(commit_from_github, data) if commit]
 
     async def catui_releases(self):
         data = await self.http.json(f"https://api.github.com/repos/{CATUI_REPO}/releases?per_page=100")
