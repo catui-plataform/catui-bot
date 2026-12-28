@@ -11,6 +11,7 @@ from discord import app_commands
 from discord.ext import tasks
 from .commits import commits_message
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
+from .core_status import card_contents, card_platform, core_name, icon_sources, listed, status_cards
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
 from .release_notes import MESSAGE_LIMIT, format_release, mentions_release
@@ -18,7 +19,7 @@ from .security import authorized, safe_text
 from .service import Service
 from .state import State
 from .upstream import Upstream
-from .discord_io import DiscordIO, DiscordRequestFailed
+from .discord_io import DiscordIO, DiscordRequestFailed, DiscordUnavailable
 
 log = logging.getLogger("catui")
 
@@ -538,7 +539,7 @@ class OwnerTree(app_commands.CommandTree):
                 return False
             return True
 
-        if cmd_name in {"release", "commit-preview"}:
+        if cmd_name in {"release", "commit-preview", "status-preview"}:
             return True
 
         if self.client.allowed(interaction.user.id, interaction.guild_id, interaction.channel_id):
@@ -760,6 +761,11 @@ class Bot(discord.Client):
         self.release_channel = None
         self.last_commit_scan = float("-inf")
         self.commits_channel = None
+        self.last_status_scan = float("-inf")
+        self.status_channel = None
+        self.status_lock = asyncio.Lock()
+        self.core_icons = None
+        self.failed_icons = set()
 
     def allowed(self, user, guild, channel):
         return self.private_ready and authorized(user, guild, channel, self.config, self.state)
@@ -1245,6 +1251,12 @@ class Bot(discord.Client):
                 return
             await self.discord_io.call(interaction.followup.send, **commits_message(commits), ephemeral=True)
 
+        @self.tree.command(name="status-preview", description="See the cards of cores and emulators of each platform, from the store", guild=guild)
+        async def status_preview_cmd(interaction: discord.Interaction):
+            await self.discord_io.call(interaction.response.defer, ephemeral=True)
+            for card in await self.core_status_cards():
+                await self.discord_io.call(interaction.followup.send, view=card, ephemeral=True)
+
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
             self.add_view(Proposal(self, job["id"]))
@@ -1278,6 +1290,7 @@ class Bot(discord.Client):
         self.control_channel = channel
         self.release_channel = await self.announcement_channel(self.config.release_channel_id)
         self.commits_channel = await self.announcement_channel(self.config.commits_channel_id)
+        self.status_channel = await self.announcement_channel(self.config.status_channel_id)
         owner = await self.discord_io.call(channel.guild.fetch_member, self.config.owner_id)
         if owner.bot or not channel.permissions_for(owner).view_channel:
             log.error("DISCORD_OWNER_ID must identify the human owner with access to the channel")
@@ -1450,6 +1463,61 @@ class Bot(discord.Client):
             log.info("Published %d CATui commits", len(missing))
         self.state.mark_commits(*(commit["key"] for commit in new))
 
+    async def load_core_icons(self, catalog):
+        """The icons of the cores as emojis of the bot, the missing ones uploaded."""
+        if self.core_icons is None:
+            self.core_icons = {emoji.name: str(emoji) for emoji in await self.discord_io.call(self.fetch_application_emojis)}
+        for item in listed(catalog):
+            name = core_name(item)
+            if name in self.core_icons or name in self.failed_icons:
+                continue
+            for repository, path in icon_sources(item):
+                try:
+                    image = await self.service.upstream.file(repository, path)
+                    if not image or len(image) > 256 * 1024:
+                        continue
+                    emoji = await self.discord_io.call(self.create_application_emoji, name=name, image=image)
+                except DiscordUnavailable:
+                    raise  # a rate limit says nothing about the icon
+                except (RemoteError, DiscordRequestFailed) as exc:
+                    log.warning("Could not use %s as an icon: %s", path, type(exc).__name__)
+                    continue
+                self.core_icons[name] = str(emoji)
+                break
+            else:
+                self.failed_icons.add(name)  # until the bot restarts
+        return self.core_icons
+
+    async def core_status_cards(self):
+        async with self.status_lock:
+            catalog = await self.service.upstream.content("catalog.json")
+            release = await self.service.upstream.catui_release()
+            return status_cards(catalog, release, await self.load_core_icons(catalog))
+
+    async def update_core_status(self):
+        cards = await self.core_status_cards()
+        if self.status_channel is None:
+            self.status_channel = await self.announcement_channel(self.config.status_channel_id)
+            if self.status_channel is None:
+                return
+        # found in the channel instead of remembered, so a deleted card comes back and a lost state repeats nothing
+        posted = {}
+        async for message in self.status_channel.history(limit=100):
+            if message.author.id == self.user.id:
+                contents = card_contents(message.components)
+                posted.setdefault(card_platform(contents), (message, contents))
+        for card in cards:
+            contents = card_contents(card.children)
+            platform = card_platform(contents)
+            message, current = posted.get(platform, (None, None))
+            if message is None:
+                await self.discord_io.call(self.status_channel.send, view=card)
+            elif current != contents:
+                await self.discord_io.call(message.edit, view=card)
+            else:
+                continue
+            log.info("Updated the core status of %s", " ".join(platform))
+
     async def scan_cores(self):
         report = await self.service.scan()
         if report.errors:
@@ -1484,6 +1552,9 @@ class Bot(discord.Client):
         if now - self.last_commit_scan >= 120:
             self.last_commit_scan = now
             await self.run_step("Commit check", self.check_catui_commits)
+        if now - self.last_status_scan >= 600:
+            self.last_status_scan = now
+            await self.run_step("Core status", self.update_core_status)
         if now - self.last_recovery_check >= 60:
             self.last_recovery_check = now
             await self.run_step("Build recovery", self.service.resume_after_update)

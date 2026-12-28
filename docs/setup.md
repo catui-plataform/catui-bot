@@ -40,6 +40,7 @@ Configure these variables:
 | `DISCORD_CHANNEL_ID` | Your private text channel ID |
 | `RELEASE_CHANNEL_ID` | CATui release announcement channel ID; defaults to `1461812248614928445` |
 | `COMMITS_CHANNEL_ID` | Channel ID where new CATui commits are posted; defaults to `1586971843292700792` |
+| `STATUS_CHANNEL_ID` | Channel ID of the lists of cores and emulators; defaults to `1548672572390903948` |
 | `GITHUB_TOKEN` | Fine-grained PAT scoped to `catui-bot` (Actions: Read and write) and `catui` (Issues: Read and write), Metadata: Read |
 | `APPROVAL_SIGNING_KEY` | Random string with at least 32 characters; must match the Actions secret |
 | `OPENROUTER_API_KEY` | Key from your OpenRouter account, no credits needed; optional if starting without chat |
@@ -55,7 +56,7 @@ AI requests go to free models of OpenRouter, which allow 50 requests a day on an
 
 After a code deployment, Square resumes a failed update only if its existing owner approval is still valid, the store revision is unchanged and the failed run used an older runner revision. It resubmits that exact approved plan once; completed runs from the previous dispatch are ignored while GitHub registers the new one. Cancelled updates are not resumed. The bot does not repeatedly redispatch failures against identical runner code.
 
-The release watcher checks `catui-plataform/catui` every five minutes. The announcement is laid out from the release description on GitHub, without AI, so the same notes always give the same message. Drafts and prereleases are skipped, and each tag is posted once, even if the release is published again. With a new state database, the existing releases become the baseline and are not posted; use `/release` to post one by hand. The announcement and commits channels must be text channels in `DISCORD_GUILD_ID` where the bot can view, send messages, embed links and read the message history.
+The release watcher checks `catui-plataform/catui` every five minutes. The announcement is laid out from the release description on GitHub, without AI, so the same notes always give the same message. Drafts and prereleases are skipped, and each tag is posted once, even if the release is published again. With a new state database, the existing releases become the baseline and are not posted; use `/release` to post one by hand. The announcement, commits and core status channels must be text channels in `DISCORD_GUILD_ID` where the bot can view, send messages, embed links and read the message history.
 
 Preserve the `data/` folder when updating deployments and take private SQLite backups when the application is stopped. It stores the core watchlist, proposals, approvals, and cached summaries. Do not launch a second instance sharing the same database state.
 

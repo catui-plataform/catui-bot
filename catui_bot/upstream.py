@@ -19,9 +19,12 @@ class Upstream:
         if any(entry["mode"] != "commit" or not entry.get("branch") for entry in self.registry.values()):
             raise ValueError("Core watchers must specify an upstream branch")
 
+    async def file(self, repository, path, ref="main"):
+        data = await self.http.json(f"https://api.github.com/repos/{repository}/contents/{path}?ref={quote(ref, safe='')}")
+        return base64.b64decode(data["content"])
+
     async def content(self, path, ref="main"):
-        data = await self.http.json(f"https://api.github.com/repos/{STORE_REPO}/contents/{path}?ref={quote(ref, safe='')}")
-        return json.loads(base64.b64decode(data["content"]))
+        return json.loads(await self.file(STORE_REPO, path, ref))
 
     async def store_head(self):
         data = await self.http.json(f"https://api.github.com/repos/{STORE_REPO}/git/ref/heads/main")
@@ -285,7 +288,8 @@ class Upstream:
             "name": str(data.get("name") or tag),
             "body": str(data.get("body") or ""),
             "url": release_url(tag),
-            "published_at": str(data.get("published_at") or "")
+            "published_at": str(data.get("published_at") or ""),
+            "assets": [str(asset.get("name") or "") for asset in data.get("assets") or []]
         }
 
     async def catui_commits(self, count=100):
