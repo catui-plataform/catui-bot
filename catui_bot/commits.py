@@ -50,20 +50,26 @@ def commits_url(commits):
     return f"{base}/commits/{commits[0]['sha']}"
 
 
+def escape(text):
+    return re.sub(r"([\\*_~|<>\[\]])", r"\\\1", text)
+
+
 def commits_embed(commits):
+    authors = {commit["author"] for commit in commits}
     lines = []
     for commit in commits[:SHOWN]:
         area, text = split_title(commit["title"])
-        text = re.sub(r"([\\*_~|<>\[\]])", r"\\\1", text)
-        lines.append(f"`{area}` {text}" if area else text)
+        line = f"`{area}` {escape(text)}" if area else escape(text)
+        if len(authors) > 1 and commit["author"]:
+            line += f" - {escape(commit['author'])}"
+        lines.append(line)
     if len(commits) > SHOWN:
         lines.append(f"... {len(commits) - SHOWN} more")
 
     title = "New commit" if len(commits) == 1 else f"{len(commits)} new commits"
     embed = discord.Embed(title=title, description="\n".join(lines), color=COLOR)
-    authors = list(dict.fromkeys(commit["author"] for commit in commits if commit["author"]))
-    if authors:
-        embed.set_footer(text="by " + ", ".join(authors[:5]))
+    if len(authors) == 1 and commits[0]["author"]:
+        embed.set_footer(text="by " + commits[0]["author"])
     try:
         embed.timestamp = datetime.fromisoformat(commits[0]["date"].replace("Z", "+00:00"))
     except ValueError:

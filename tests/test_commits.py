@@ -37,9 +37,10 @@ class CardTests(unittest.TestCase):
         self.assertEqual(embed.footer.text, "by arthiee4")
         self.assertEqual(commits_embed([commit(1, "ui: one")]).title, "New commit")
 
-    def test_several_authors_are_named_once(self):
-        embed = commits_embed([commit(3, "ui: c"), commit(2, "ui: b", login="someone"), commit(1, "ui: a")])
-        self.assertEqual(embed.footer.text, "by arthiee4, someone")
+    def test_several_authors_are_named_on_their_lines(self):
+        embed = commits_embed([commit(2, "ui: b", login="some_one"), commit(1, "ui: a")])
+        self.assertEqual(embed.description, "`ui` B - some\\_one\n`ui` A - arthiee4")
+        self.assertIsNone(embed.footer.text)
 
     def test_link_opens_only_these_commits(self):
         base = "https://github.com/catui-plataform/catui"
