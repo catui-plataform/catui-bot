@@ -1,0 +1,9 @@
+consoles/  Console icons of the RetroArch assets, CC BY 4.0, cropped.
+           https://github.com/libretro/retroarch-assets
+           From xmb/dot-art, but for ps5 (xmb/monochrome) and switch, vita and wiiu (xmb/retrosystem).
+systems/   linux and android: Simple Icons 14.0.0, CC0 1.0, the lines of linux made thicker.
+           https://github.com/simple-icons/simple-icons
+           windows: https://commons.wikimedia.org/wiki/File:Windows_logo_-_2021.svg, public domain, in white.
+           The logos are trademarks of their owners.
+fonts/     Silkscreen, SIL Open Font License (Silkscreen-OFL.txt).
+logo.png   CATui.
