@@ -15,15 +15,15 @@ def commit_from_github(item):
     title = str(details.get("message") or "").split("\n", 1)[0].strip()
     author = details.get("author") or {}
     sha = str(item.get("sha") or "")
-    if not title or not re.fullmatch(r"[a-f0-9]{40}", sha) or len(item.get("parents") or []) > 1:
+    parents = item.get("parents") or []
+    if not title or not re.fullmatch(r"[a-f0-9]{40}", sha) or len(parents) > 1:
         return None
     account = item.get("author") or {}
     return {
         "sha": sha,
         "title": title,
-        "url": f"https://github.com/{CATUI_REPO}/commit/{sha}",
+        "parent": str(parents[0].get("sha") or "") if parents else "",
         "author": str(account.get("login") or author.get("name") or "")[:80],
-        "avatar": str(account.get("avatar_url") or ""),
         "date": str((details.get("committer") or author).get("date") or ""),
         # a rebase changes the sha but keeps these
         "key": f"{author.get('date')} {title}",
@@ -31,38 +31,48 @@ def commit_from_github(item):
 
 
 def split_title(title):
-    """"area: what changed" as ("Area", "What changed"); the area is empty without one."""
+    """"area: what changed" as ("area", "What changed"); the area is empty without one."""
     title = strip_emojis(title).replace("`", "")
     match = re.match(r"^([A-Za-z][\w./ -]{0,30}?)(?:\([^)]*\))?!?:\s+(\S.*)$", title)
     area, text = match.groups() if match else ("", title)
-    area = area.upper() if len(area) <= 2 else area[:1].upper() + area[1:].replace("_", " ")
     if len(text) > 150:
         text = text[:147].rstrip() + "..."
-    return area, text[:1].upper() + text[1:]
+    return area.lower(), text[:1].upper() + text[1:]
+
+
+def commits_url(commits):
+    """The page with the changes of all of them, given from the newest to the oldest."""
+    base = f"https://github.com/{CATUI_REPO}"
+    if len(commits) == 1:
+        return f"{base}/commit/{commits[0]['sha']}"
+    if commits[-1]["parent"]:
+        return f"{base}/compare/{commits[-1]['parent']}...{commits[0]['sha']}"
+    return f"{base}/commits/{commits[0]['sha']}"
 
 
 def commits_embed(commits):
-    """One card for commits given from the newest to the oldest, grouped by area."""
-    areas = {}
-    authors = {commit["author"] for commit in commits}
-    for commit in reversed(commits[:SHOWN]):
+    lines = []
+    for commit in commits[:SHOWN]:
         area, text = split_title(commit["title"])
-        escaped = re.sub(r"([][*_~|<>])", r"\\\1", text)
-        line = f"[{escaped}]({commit['url']})"
-        if len(authors) > 1 and commit["author"]:
-            line += f" - {discord.utils.escape_markdown(commit['author'])}"
-        areas.setdefault(area, []).append(line)
-    blocks = ["\n".join(([f"**{area}**"] if area else []) + lines) for area, lines in areas.items()]
+        text = re.sub(r"([\\*_~|<>\[\]])", r"\\\1", text)
+        lines.append(f"`{area}` {text}" if area else text)
     if len(commits) > SHOWN:
-        blocks.append(f"[... {len(commits) - SHOWN} more](https://github.com/{CATUI_REPO}/commits)")
+        lines.append(f"... {len(commits) - SHOWN} more")
 
-    newest = commits[0]
-    embed = discord.Embed(description="\n\n".join(blocks), color=COLOR)
-    if len(authors) == 1 and newest["author"]:
-        embed.set_author(name=newest["author"], icon_url=newest["avatar"] or None)
-    embed.set_footer(text="1 commit" if len(commits) == 1 else f"{len(commits)} commits")
+    title = "New commit" if len(commits) == 1 else f"{len(commits)} new commits"
+    embed = discord.Embed(title=title, description="\n".join(lines), color=COLOR)
+    authors = list(dict.fromkeys(commit["author"] for commit in commits if commit["author"]))
+    if authors:
+        embed.set_footer(text="by " + ", ".join(authors[:5]))
     try:
-        embed.timestamp = datetime.fromisoformat(newest["date"].replace("Z", "+00:00"))
+        embed.timestamp = datetime.fromisoformat(commits[0]["date"].replace("Z", "+00:00"))
     except ValueError:
         pass
     return embed
+
+
+def commits_message(commits):
+    """Arguments of the message for commits given from the newest to the oldest."""
+    view = discord.ui.View(timeout=None)
+    view.add_item(discord.ui.Button(label="View on GitHub", url=commits_url(commits)))
+    return {"embed": commits_embed(commits), "view": view}

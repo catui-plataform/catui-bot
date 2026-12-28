@@ -9,7 +9,7 @@ import aiohttp
 import discord
 from discord import app_commands
 from discord.ext import tasks
-from .commits import commits_embed
+from .commits import commits_message
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
@@ -124,6 +124,7 @@ async def posted_texts(channel, bot_id):
         async for message in channel.history(limit=50):
             if message.author.id == bot_id:
                 texts += [message.content or "", *(embed.description or "" for embed in message.embeds)]
+                texts += [getattr(button, "url", None) or "" for row in message.components for button in getattr(row, "children", [])]
     except discord.HTTPException as exc:
         log.warning("Could not read the history of channel %s: HTTP %s", channel.id, exc.status)
     return texts
@@ -1242,7 +1243,7 @@ class Bot(discord.Client):
             if not commits:
                 await self.discord_io.call(interaction.followup.send, "There are no commits to show.", ephemeral=True)
                 return
-            await self.discord_io.call(interaction.followup.send, embed=commits_embed(commits), ephemeral=True)
+            await self.discord_io.call(interaction.followup.send, **commits_message(commits), ephemeral=True)
 
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
@@ -1441,9 +1442,11 @@ class Bot(discord.Client):
             if self.commits_channel is None:
                 return
         posted = "\n".join(await posted_texts(self.commits_channel, self.user.id))
-        missing = [commit for commit in new if commit["url"] not in posted]
+        # the button of a post has the newest commit in it, so the older ones went with it
+        delivered = next((index for index, commit in enumerate(new) if commit["sha"] in posted), len(new))
+        missing = new[:delivered]
         if missing:
-            await self.discord_io.call(self.commits_channel.send, embed=commits_embed(missing))
+            await self.discord_io.call(self.commits_channel.send, **commits_message(missing))
             log.info("Published %d CATui commits", len(missing))
         self.state.mark_commits(*(commit["key"] for commit in new))
 

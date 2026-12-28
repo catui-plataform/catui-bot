@@ -6,7 +6,7 @@ Checks upstream commits against the source bases in the CATui store, shows the l
 
 The bot also checks the releases of `catui-plataform/catui` every five minutes and posts new ones to the announcement channel, always as a single message laid out from the release notes themselves. Each tag is posted once: it is recorded in the state database and looked for in the channel before posting, so restarts and releases published again do not repeat. On the first start, the existing releases are recorded without posting. Cores live in `catui-plataform/catui-store`.
 
-New commits on the main branch of `catui-plataform/catui` are checked every two minutes and posted to the commits channel, the ones of a push together in one card, grouped by area. Merges are left out, and a commit that was only rebased is not posted again.
+New commits on the main branch of `catui-plataform/catui` are checked every two minutes and posted to the commits channel, the ones of a push together in one card, with a button to their changes. Merges are left out, and a commit that was only rebased is not posted again.
 
 - `/cores-panel` - choose which cores to monitor.
 - `/cores-check` - check commits and review available updates.

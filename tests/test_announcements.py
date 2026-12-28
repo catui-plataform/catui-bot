@@ -182,7 +182,7 @@ class WatcherTests(unittest.IsolatedAsyncioTestCase):
     async def test_release_already_in_the_channel_is_not_reposted(self):
         await self.check()
         old = "**Release:** https://github.com/catui-plataform/CATui/releases/tag/v1"
-        self.channel.history = History([SimpleNamespace(author=SimpleNamespace(id=42), content="", embeds=[SimpleNamespace(description=old)])])
+        self.channel.history = History([SimpleNamespace(author=SimpleNamespace(id=42), content="", embeds=[SimpleNamespace(description=old)], components=[])])
         await self.check(release("v1", 1))
         self.assertEqual(self.sent, [])
         self.assertIn("v1", self.bot.state.announced_releases(CATUI_REPO))
