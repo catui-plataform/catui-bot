@@ -2,7 +2,6 @@
 import logging
 import discord
 from discord import ui
-from .poster import SYSTEMS
 
 log = logging.getLogger("catui")
 
@@ -10,34 +9,26 @@ log = logging.getLogger("catui")
 MOST_TEXT, MOST_PARTS = 4000, 5
 
 
-def _full(board, emulator, emoji):
-    consoles = ", ".join(board.name_of(label) for label in emulator.consoles)
-    systems = ", ".join(system.capitalize() for system in SYSTEMS if system in emulator.systems)
-    return f"{emoji} **{emulator.title}**\n-# {consoles} // {systems}".strip()
-
-
-def _short(board, emulator, emoji):
-    return f"{emoji} {emulator.title} - {', '.join(emulator.consoles)}".strip()
+def _line(emulator, emoji=""):
+    return f"{emoji} **{emulator.title}** {' '.join(f'`{label}`' for label in emulator.consoles)}".strip()
 
 
 def list_texts(board, emojis):
-    """A text for each family, in fewer words when the full ones do not fit. emojis: icon -> emoji."""
+    """A text for each family, a line for each emulator. emojis: icon -> emoji."""
     families = board.by_family()[:MOST_PARTS]
-    for line in (_full, _short):
-        texts = [f"### {family}\n" + "\n".join(line(board, emulator, emojis.get(emulator.icon, "")) for emulator in emulators)
-                 for family, emulators in families]
-        if sum(map(len, texts)) <= MOST_TEXT:
-            return texts
-    # not even the short ones: as many as fit of each family
+    texts = ["\n".join([f"### {family}", *(_line(emulator, emojis.get(emulator.icon, "")) for emulator in emulators)])
+             for family, emulators in families]
+    if sum(map(len, texts)) <= MOST_TEXT:
+        return texts
+    # without the icons, and as many as fit of each family
     room, texts = MOST_TEXT // len(families), []
     for family, emulators in families:
         text = f"### {family}"
         for index, emulator in enumerate(emulators):
-            following = "\n" + _short(board, emulator, "")
-            if len(text) + len(following) > room - 20:
+            if len(text) + len(_line(emulator)) > room - 20:
                 text += f"\n-# +{len(emulators) - index} more"
                 break
-            text += following
+            text += "\n" + _line(emulator)
         texts.append(text)
     return texts
 

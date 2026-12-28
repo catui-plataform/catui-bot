@@ -82,24 +82,23 @@ class BoardTests(unittest.TestCase):
 
 
 class PictureTests(unittest.TestCase):
-    def test_pictures_are_wide_strips(self):
+    def test_pictures_have_the_same_size_and_the_shape_of_discord(self):
         full = board()
         pages = full.draw({icon: picture() for icon in list(full.icons())[:5]})
         self.assertEqual([name for name, _, _ in pages], [full.filename, full.filename.replace(".png", "-2.png")])
-        self.assertTrue(pages[0][2].startswith("CATui 1.0.1 runs: PlayStation 2, PlayStation 4, Nintendo GameCube, Nintendo Wii, Nintendo Switch"))
-        self.assertTrue(pages[1][2].startswith("Not yet: PS1, PS3, PS5"))
-        for _, png, _ in pages:
-            shown = Image.open(io.BytesIO(png))
-            self.assertEqual((shown.format, shown.width), ("PNG", poster.WIDTH * poster.SCALE))
-            self.assertGreater(shown.width / shown.height, 1.4)
+        self.assertTrue(pages[0][2].startswith("CATui 1.0.1 runs: PlayStation 2, PlayStation 4, Nintendo GameCube, Nintendo Wii, Nintendo Switch. Not yet: PlayStation,"))
+        self.assertIn("Nintendo Switch 2, Nintendo Game Boy", pages[1][2])
+        shown = [Image.open(io.BytesIO(png)) for _, png, _ in pages]
+        self.assertEqual({(image.format, *image.size) for image in shown}, {("PNG", poster.WIDTH * poster.SCALE, poster.PICTURE_HEIGHT * poster.SCALE)})
+        self.assertAlmostEqual(shown[0].width / shown[0].height, 12 / 7, places=2)
 
-    def test_more_consoles_are_more_strips_and_more_emulators_are_not(self):
+    def test_more_consoles_are_more_pictures_and_more_emulators_are_not(self):
+        self.assertEqual([len(tiles) for tiles in poster.split(CONSOLES)], [14, 21])
         lots = board([*STORE, *(item(f"core{n}", f"Core {n}", "GBA") for n in range(200))])
         self.assertEqual(len(lots.draw({})), 2)
-        every = board([item(f"core{n}", f"Core {n}", label) for n, (label, _, _, _) in enumerate(CONSOLES)])
-        pages = every.draw({})
-        self.assertEqual(len(pages), 5)
-        self.assertEqual(len({name for name, _, _ in pages}), 5)
+        pages = board([*STORE, item("new", "New", "Jaguar")]).draw({})
+        self.assertEqual(len({Image.open(io.BytesIO(png)).size for _, png, _ in pages}), 1)
+        self.assertEqual((len(pages), pages[2][2]), (3, "CATui 1.0.1 runs: Jaguar."))
 
     def test_pile_is_centered_and_stops_growing(self):
         for count, pieces, number in ((1, 1, None), (2, 2, None), (4, 4, None), (5, 4, "+2"), (9, 4, "+6"), (150, 4, "+147")):
@@ -131,13 +130,13 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         window = EmulatorList(self.board, self.emojis).to_dict()
         self.assertEqual(window["title"], "Emulators")
         parts = [part["content"] for part in window["components"]]
-        self.assertEqual(parts[0], "### PlayStation\n<:pcsx2:5> **PCSX2**\n-# PlayStation 2 // Windows\n**shadPS4**\n-# PlayStation 4 // Windows")
-        self.assertIn("**Eden**\n-# Nintendo Switch // Windows, Linux", parts[1])
+        self.assertEqual(parts[0], "### PlayStation\n<:pcsx2:5> **PCSX2** `PS2`\n**shadPS4** `PS4`")
+        self.assertIn("\n**mGBA** `GBA` `GB` `GBC`", parts[1])
         self.assertEqual(len(parts), 3)
 
     async def test_long_list_still_fits_a_window(self):
         emoji = discord.PartialEmoji(name="a_long_name_12345678", id=1234567890123456789)
-        for count, words in ((30, "-# Super Nintendo // Windows"), (60, "Core 059 - SNES"), (300, "more")):
+        for count, words in ((30, "78:1234567890123456789> **Core 029** `SNES`"), (300, "**Core 010** `SNES`"), (300, "more")):
             full = board([*STORE, *(item(f"core{n}", f"Core {n:03d}", "SNES") for n in range(count))])
             texts = list_texts(full, {icon: emoji for icon in full.icons()})
             self.assertLessEqual(sum(map(len, texts)), MOST_TEXT)

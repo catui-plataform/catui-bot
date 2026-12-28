@@ -9,7 +9,7 @@ from .config import CATUI_REPO, STORE_REPO
 KINDS = {"cores": "Libretro", "seamless": "Seamless"}
 NOTE = "No keys or BIOS bundled"
 
-# family -> (label, name, name of the drawing); those not in the store are shown as missing
+# family -> (label, name, name of the drawing), in rows of seven; those not in the store are faded
 FAMILIES = {
     "PlayStation": (
         ("PS1", "PlayStation", "ps1"), ("PS2", "PlayStation 2", "ps2"), ("PS3", "PlayStation 3", "ps3"), ("PS4", "PlayStation 4", "ps4"),
@@ -123,22 +123,17 @@ class Board:
 
     def draw(self, pictures):
         """[(file name, PNG, the picture in words)]. pictures: icon -> its file."""
-        ready, names, missing = [], [], []
-        for label, name, art, _ in self.consoles:
+        consoles = []
+        for label, _, art, _ in self.consoles:
             emulators = self.of_console(label)
-            if emulators:
-                systems = {system for emulator in emulators for system in emulator.systems}
-                ready.append((label, art, systems, [pictures.get(emulator.icon) for emulator in emulators]))
-                names.append(name)
-            else:
-                missing.append((label, art))
-        files = poster.draw_consoles(self.version, self.note, ready, missing)
-        each = poster.STRIP_ROWS * poster.COLUMNS
+            systems = {system for emulator in emulators for system in emulator.systems}
+            consoles.append((label, art, systems, [pictures.get(emulator.icon) for emulator in emulators]))
         pages = []
-        for index, png in enumerate(files):
+        for index, (png, shown) in enumerate(zip(poster.draw_consoles(self.version, self.note, consoles), poster.split(consoles))):
             filename = self.filename if index == 0 else self.filename.replace(".png", f"-{index + 1}.png")
-            shown = names[index * each:(index + 1) * each]
-            words = f"CATui {self.version} runs: {', '.join(shown)}" if shown else f"Not yet: {', '.join(label for label, _ in missing)}"
+            ready = [self.name_of(label) for label, _, _, files in shown if files]
+            missing = [self.name_of(label) for label, _, _, files in shown if not files]
+            words = f"CATui {self.version} runs: {', '.join(ready)}." + (f" Not yet: {', '.join(missing)}." if missing else "")
             pages.append((filename, png, words[:1024]))
         return pages
 

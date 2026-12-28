@@ -11,13 +11,13 @@ from .config import ROOT
 # the canvas is pixel art stretched by the scale; the icons go over it at the pixels of the picture
 SCALE = 3
 WIDTH, MARGIN, PAD, GAP, HEADER = 440, 12, 7, 4, 50
-COLUMNS, TILE_HEIGHT = 5, 97
-SMALL_COLUMNS, SMALL_HEIGHT = 8, 36
-TILE, SMALL = ((WIDTH - 2 * MARGIN - 2 * PAD - (columns - 1) * GAP) // columns for columns in (COLUMNS, SMALL_COLUMNS))
-# Discord shrinks a picture taller than wide, so it is cut in strips of two rows
-STRIP_ROWS, STRIP_EDGE = 2, 9
+COLUMNS, TILE_HEIGHT = 7, 70
+TILE = (WIDTH - 2 * MARGIN - 2 * PAD - (COLUMNS - 1) * GAP) // COLUMNS
+# Discord fits a picture in a box of 12 by 7, so they all have that shape to be shown as large as they can and the same size
+PICTURE_HEIGHT = 256
+FIRST_ROWS, OTHER_ROWS = 2, 3
 # the pile of emulators: each one covers half of the one before
-CHIP, STEP, MOST_CHIPS = 20, 10, 4
+CHIP, STEP, MOST_CHIPS = 16, 8, 4
 SYSTEMS = ("windows", "linux", "android")
 RADIUS, SOFT = 5, 8
 
@@ -214,97 +214,84 @@ class _Canvas:
         out = out.crop(out.getbbox())
         return out.resize((out.width * SCALE, out.height * SCALE), Image.NEAREST)
 
-    def strips(self, cuts):
-        """PNGs of the parts of the picture between these heights."""
+    def pictures(self):
+        """PNGs of the canvas, cut in pictures."""
         out = self.image.resize((self.image.width * SCALE, self.image.height * SCALE), Image.NEAREST)
         for picture, x, y in self.fine:
             out.alpha_composite(picture, (x, y))
         out, files = out.convert("RGB"), []
-        for top, bottom in zip(cuts, cuts[1:]):
+        for top in range(0, out.height, PICTURE_HEIGHT * SCALE):
             data = io.BytesIO()
-            out.crop((0, top * SCALE, out.width, bottom * SCALE)).save(data, "PNG", optimize=True)
+            out.crop((0, top, out.width, top + PICTURE_HEIGHT * SCALE)).save(data, "PNG", optimize=True)
             files.append(data.getvalue())
         return files
 
 
-def _draw_console(canvas, x, y, label, art, systems, pictures):
-    canvas.put(_cell(TILE, TILE_HEIGHT), x, y)
-    if art:
-        canvas.icon(_asset(f"consoles/{art}.png"), x + (TILE - 60) / 2, y + 7, 60, 37)
-    font = _font(True, 8)
-    canvas.text(x + (TILE - _text_width(label, font) + 1) // 2, y + 49, label, TEXT, font)
-    canvas.pile(x + TILE / 2, y + 58, pictures)
-    canvas.pen.line((x + 8, y + 81, x + TILE - 9, y + 81), _rgb(0x262A34))
-    for place, system in enumerate(SYSTEMS):
-        canvas.icon(_asset(f"systems/{system}.png"), x + (TILE - 49) / 2 + place * 19, y + 84.5, 11, 9, 0.95 if system in systems else 0.13)
-
-
-def _draw_missing(canvas, x, y, label, art):
-    """A console without emulators: small and faded."""
-    glass = _cell(SMALL, SMALL_HEIGHT).copy()
-    glass.putalpha(glass.getchannel("A").point(lambda value: value // 3))
+def _draw_tile(canvas, x, y, label, art, systems, pictures):
+    """A console; one without emulators is faded, only its drawing and its name."""
+    ready = bool(pictures)
+    glass = _cell(TILE, TILE_HEIGHT)
+    if not ready:
+        glass = glass.copy()
+        glass.putalpha(glass.getchannel("A").point(lambda value: value // 3))
     canvas.put(glass, x, y)
-    canvas.icon(_asset(f"consoles/{art}.png"), x + (SMALL - 34) / 2, y + 4, 34, 19, 0.32, gray=True)
-    font = _font(False, 8)
-    canvas.text(x + (SMALL - _text_width(label, font) + 1) // 2, y + 27, label, 0x5A6070, font)
+    top = y if ready else y + 14
+    if art:
+        canvas.icon(_asset(f"consoles/{art}.png"), x + (TILE - 42) / 2, top + 4, 42, 24, 1 if ready else 0.28, gray=not ready)
+    font = _font(_text_width(label, _font(True, 8)) <= TILE - 3, 8)
+    canvas.text(x + (TILE - _text_width(label, font) + 1) // 2, top + 31, label, TEXT if ready else PANEL_LIGHT, font)
+    if not ready:
+        return
+    canvas.pile(x + TILE / 2, y + 39, pictures)
+    canvas.pen.line((x + 6, y + 57, x + TILE - 7, y + 57), _rgb(0x262A34))
+    for place, system in enumerate(SYSTEMS):
+        canvas.icon(_asset(f"systems/{system}.png"), x + (TILE - 39) / 2 + place * 15, y + 59.5, 9, 8, 0.95 if system in systems else 0.13)
 
 
 def _draw_header(canvas, version):
     big, small, thin = _font(True, 16), _font(True, 8), _font(False, 8)
-    canvas.image.alpha_composite(Image.open(ROOT / "assets/logo.png").convert("RGBA"), (MARGIN - 1, MARGIN - 5))
+    canvas.image.alpha_composite(Image.open(ROOT / "assets/logo.png").convert("RGBA"), (MARGIN - 1, MARGIN))
     box = _text_width(version, big) + 24
-    x, y = WIDTH - MARGIN - box, MARGIN + 4
+    x, y = WIDTH - MARGIN - box, MARGIN + 9
     canvas.put(_panel(box, 30), x, y)
     canvas.put(_light(box, 30), x, y)
     canvas.text(x + 12, y + 10, version, TEXT, big)
-    y = MARGIN + HEADER - 4
-    canvas.text(MARGIN + 3, y + 5, "Consoles", ACCENT, small)
+    y = MARGIN + HEADER + 8
+    canvas.text(MARGIN + 3, y, "Consoles", ACCENT, small)
     x = WIDTH - MARGIN - 3
     for system in reversed(SYSTEMS):
         x -= _text_width(system, thin)
-        canvas.text(x, y + 5, system, DIM, thin)
+        canvas.text(x, y, system, DIM, thin)
         x -= 12
-        canvas.icon(_asset(f"systems/{system}.png"), x, y + 3, 9, 9, 0.75)
+        canvas.icon(_asset(f"systems/{system}.png"), x, y - 2, 9, 9, 0.75)
         x -= 9
 
 
-def _grid(count, columns, width, height):
-    """The height of the panel for this many tiles, and where each one goes in it."""
-    rows = -(-count // columns)
-    left = (WIDTH - columns * width - (columns - 1) * GAP) // 2
-    places = [(left + index % columns * (width + GAP), PAD + index // columns * (height + GAP)) for index in range(count)]
-    return 2 * PAD + rows * height + (rows - 1) * GAP, places
+def split(consoles):
+    """The consoles of each picture. The first one has fewer, for its header."""
+    first, each = FIRST_ROWS * COLUMNS, OTHER_ROWS * COLUMNS
+    return [consoles[:first], *(consoles[index:index + each] for index in range(first, len(consoles), each))]
 
 
-def draw_consoles(version, note, consoles, missing):
-    """PNGs to show one under the other, the last one of the missing consoles.
+def draw_consoles(version, note, consoles):
+    """PNGs of the same size to show one under the other.
 
-    consoles: [(label, name of its drawing, systems, [picture file of an emulator, or None])]; missing: [(label, name of its drawing)].
+    consoles: [(label, name of its drawing, systems, [picture file of an emulator, or None])]; without emulators it is faded.
     """
-    each = STRIP_ROWS * COLUMNS
-    strips = [consoles[index:index + each] for index in range(0, len(consoles), each)] or [[]]
-    grids = [_grid(len(strip), COLUMNS, TILE, TILE_HEIGHT) for strip in strips]
-    below, small_places = _grid(len(missing), SMALL_COLUMNS, SMALL, SMALL_HEIGHT)
-    cuts, tops = [0], []
-    for height, _ in grids:
-        tops.append(cuts[-1] + (STRIP_EDGE if tops else MARGIN + HEADER + 10))
-        cuts.append(tops[-1] + height + STRIP_EDGE)
-    cuts.append(cuts[-1] + STRIP_EDGE + 12 + below + 24)
-
-    canvas = _Canvas(WIDTH, cuts[-1], ACCENT)
+    pages = split(consoles)
+    canvas = _Canvas(WIDTH, PICTURE_HEIGHT * len(pages), ACCENT)
     _draw_header(canvas, version)
     pictures = {data: _trimmed(io.BytesIO(data)) for _, _, _, files in consoles for data in files if data}
-    for strip, (height, places), top in zip(strips, grids, tops):
-        canvas.put(_panel(WIDTH - 2 * MARGIN, height), MARGIN, top)
-        for (label, art, systems, files), (x, y) in zip(strip, places):
-            _draw_console(canvas, x, top + y, label, art, systems, [pictures.get(data) for data in files])
-    y = cuts[-2] + STRIP_EDGE
-    canvas.text(MARGIN + 3, y, "Not yet", DIM, _font(True, 8))
-    canvas.put(_panel(WIDTH - 2 * MARGIN, below), MARGIN, y + 12)
-    for (label, art), (x, place) in zip(missing, small_places):
-        _draw_missing(canvas, x, y + 12 + place, label, art)
-    canvas.text(MARGIN + 3, y + below + 21, note, DIM, _font(False, 8))
-    return canvas.strips(cuts)
+    left = (WIDTH - COLUMNS * TILE - (COLUMNS - 1) * GAP) // 2
+    for page, tiles in enumerate(pages):
+        top = page * PICTURE_HEIGHT + (MARGIN + HEADER + 18 if page == 0 else 8)
+        rows = -(-len(tiles) // COLUMNS)
+        canvas.put(_panel(WIDTH - 2 * MARGIN, 2 * PAD + rows * TILE_HEIGHT + (rows - 1) * GAP), MARGIN, top)
+        for index, (label, art, systems, files) in enumerate(tiles):
+            _draw_tile(canvas, left + index % COLUMNS * (TILE + GAP), top + PAD + index // COLUMNS * (TILE_HEIGHT + GAP),
+                       label, art, systems, [pictures.get(data) for data in files])
+    canvas.text(MARGIN + 3, canvas.image.height - 11, note, DIM, _font(False, 8))
+    return canvas.pictures()
 
 
 def small_icon(data):
