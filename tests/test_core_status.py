@@ -41,9 +41,7 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
             "## CATui for Windows\n-# Build 1.0.1 // x86_64",
             "### Libretro", "`PS2     ` <:pcsx2:1> PCSX2\n`SNES    ` Snes9x\n`DreamC  ` Flycast",
             "### Seamless", "`PS4     ` shadPS4\n`Switch  ` <:eden:2> Eden",
-            "-# No keys or BIOS bundled",
-            "https://github.com/catui-plataform/catui/releases/tag/v1.0.1",
-            "https://github.com/catui-plataform/catui-store/tree/main/store/windows/x86_64"])
+            "-# No keys or BIOS bundled"])
 
     async def test_platforms_are_separate(self):
         cards = status_cards(catalog(
@@ -54,7 +52,6 @@ class CardTests(unittest.IsolatedAsyncioTestCase):
                          [("## CATui for Windows", "x86_64"), ("## CATui for Linux", "x86_64"), ("## CATui for Android", "arm32")])
         self.assertFalse(any("Libretro" in text for text in contents[1]))
         self.assertIn("In development", contents[2][0])
-        self.assertFalse(any("/releases/" in text for text in contents[2]))
 
     async def test_new_core_and_console_still_show_up(self):
         card = status_cards(catalog(item("new", "New Core", "Saturn"), item("mesen", "Mesen", "NES")), None, {})[0]
@@ -141,6 +138,16 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
         await self.update()
         self.assertEqual((len(self.posts), self.edits), (2, 2))
         self.assertTrue(all("Build 1.0.2" in card_contents(post.components)[0] for post in self.posts))
+
+    async def test_posted_card_with_buttons_loses_them(self):
+        await self.update()
+        buttons = discord.ui.ActionRow(discord.ui.Button(label="Store", url="https://example.com"))
+        old = status_cards(catalog(*self.windows), RELEASE, self.bot.core_icons)[0]
+        old.children[0].add_item(buttons)
+        self.posts[0].components = received(old)
+        await self.update()
+        self.assertEqual((len(self.posts), self.edits), (2, 1))
+        self.assertNotIn("https://example.com", card_contents(self.posts[0].components))
 
     async def test_deleted_card_comes_back(self):
         await self.update()

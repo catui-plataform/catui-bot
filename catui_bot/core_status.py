@@ -1,7 +1,6 @@
 """The card of each platform with its cores and emulators, from the catalog of the store."""
 from discord import ui
 from .config import CATUI_REPO, STORE_REPO
-from .release_notes import release_url
 
 PLATFORMS = {"windows": ("Windows", 0x3B9CF0), "linux": ("Linux", 0xF5C542), "android": ("Android", 0x3DDC84)}
 SECTIONS = {"cores": "Libretro", "seamless": "Seamless"}
@@ -55,11 +54,7 @@ def status_cards(catalog, release, icons):
             if items:
                 card.add_item(ui.Separator()).add_item(ui.TextDisplay(f"### {title}"))
                 card.add_item(ui.Separator(visible=False)).add_item(ui.TextDisplay(_entries(items, icons)))
-        buttons = ui.ActionRow()
-        if released:
-            buttons.add_item(ui.Button(label="Download", url=release_url(release["tag"])))
-        buttons.add_item(ui.Button(label="Store", url=f"https://github.com/{STORE_REPO}/tree/main/store/{platform}/{architecture}"))
-        card.add_item(ui.Separator()).add_item(ui.TextDisplay(f"-# {NOTE}")).add_item(buttons)
+        card.add_item(ui.Separator()).add_item(ui.TextDisplay(f"-# {NOTE}"))
         cards.append(ui.LayoutView(timeout=None).add_item(card))
     return cards
 
