@@ -5,12 +5,13 @@ The colors, the waves, the glass and the tags follow src/ui of catui-plataform/c
 from functools import lru_cache
 import io
 import math
+import re
 from PIL import Image, ImageDraw, ImageFont
 from .config import ROOT
 
 SCALE = 3
 WIDTH, MARGIN, PAD, GAP = 440, 12, 7, 4
-COLUMNS, CELL_HEIGHT, ICON = 3, 27, 20
+COLUMNS, CELL_HEIGHT, LARGEST_ICON, HEADER = 3, 27, 42, 50
 RADIUS, SOFT = 5, 8
 
 BACK, PATTERN, PANEL, PANEL_LIGHT, EDGE, TEXT, DIM, SHADOW = (
@@ -138,6 +139,22 @@ def _text_width(text, font):
     return int(font.getlength(text.upper()))
 
 
+def _lines(text, room, two):
+    """The name in the bold cut, in two lines if there is room for them; else in the thin one, cut short as a last resort."""
+    bold, thin = _font(True, 8), _font(False, 8)
+    if _text_width(text, bold) <= room:
+        return [text], bold
+    if two:
+        # split where the two lines are the most alike
+        splits = [[text[:match.end()].rstrip(), text[match.end():]] for match in re.finditer(r"[ -]", text)]
+        widest = [max(_text_width(line, bold) for line in lines) for lines in splits]
+        if splits and min(widest) <= room:
+            return splits[widest.index(min(widest))], bold
+    while _text_width(text, thin) > room:
+        text = text.rstrip(".")[:-1].rstrip() + "..."
+    return [text], thin
+
+
 class _Canvas:
     def __init__(self, width, height, light):
         self.image = _waves(width, height, light)
@@ -151,14 +168,22 @@ class _Canvas:
         """y is the top of the capitals."""
         self.pen.text((x, y - font.getbbox("H")[1]), text.upper(), _rgb(color) if isinstance(color, int) else color, font)
 
-    def fitted(self, x, y, room, text, color):
-        """In the bold cut if it fits, else in the thin one, cut short as a last resort."""
-        font = _font(True, 8)
-        if _text_width(text, font) > room:
-            font = _font(False, 8)
-        while _text_width(text, font) > room:
-            text = text.rstrip(".")[:-1].rstrip() + "..."
-        self.text(x, y, text, color, font)
+    def entry(self, x, y, width, height, emulator, icon, size, tags):
+        """An emulator in its cell: the icon, and beside it the name over the tags."""
+        if icon:
+            self.image.alpha_composite(icon, (x + 5 + (size - icon.width) // 2, y + (height - icon.height) // 2))
+        x += size + 11
+        lines, font = _lines(emulator, width - size - 14, two=height >= 36)
+        y += (height - 8 * len(lines) - 8) // 2
+        for line in lines:
+            self.text(x, y, line, TEXT, font)
+            y += 8
+        for tag, color in tags:
+            x += self.tag(x, y, tag, color) + 2
+
+    def plus(self, x, y):
+        for i, j in ((3, 0), (0, 3)):
+            self.pen.line((x - i, y - j, x + i, y + j), _rgb(PANEL_LIGHT))
 
     def tag(self, x, y, text, color):
         width = _text_width(text, _font(True, 8)) + 9
@@ -174,26 +199,35 @@ class _Canvas:
         return width
 
 
-def _icon(data):
-    """Any picture as a small one in whole pixels."""
+def _icon(data, size):
+    """Any picture as a small one in whole pixels, never made larger."""
     picture = Image.open(io.BytesIO(data)).convert("RGBA")
     picture = picture.crop(picture.getbbox())
-    scale = ICON / max(picture.size)
+    scale = min(1, size / max(picture.size))
     return picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS)
 
 
-def rows_for(count):
-    return -(-count // COLUMNS)
+def _rows(entries):
+    return -(-len(entries) // COLUMNS)
 
 
-def _section_height(rows):
-    return 2 * PAD + rows * CELL_HEIGHT + (rows - 1) * GAP
+def _around_cells(sections):
+    """The height of everything but the cells."""
+    return MARGIN + HEADER + sum(18 + 2 * PAD + (_rows(entries) - 1) * GAP for _, entries in sections) + MARGIN + 11
 
 
-def draw_poster(name, details, color, sections, icons):
-    """A PNG. sections: [(title, rows, [(emulator, key of the icon, [(tag, color)])])]; icons: key -> picture file."""
-    header = 50
-    height = MARGIN + header + sum(18 + _section_height(rows) for _, rows, _ in sections) + MARGIN + 11
+def natural_height(sections):
+    """With the smallest cells. A poster can be drawn taller, never shorter."""
+    return _around_cells(sections) + CELL_HEIGHT * sum(_rows(entries) for _, entries in sections)
+
+
+def draw_poster(name, details, color, sections, icons, height):
+    """A PNG. sections: [(title, [(emulator, key of the icon, [(tag, color)])])]; icons: key -> picture file."""
+    # the cells grow to fill the height, the first rows taking the pixels that are left
+    total = sum(_rows(entries) for _, entries in sections)
+    tall, spare = divmod(height - _around_cells(sections), total)
+    heights = [tall + (row < spare) for row in range(total)]
+    size = min(tall - 7, LARGEST_ICON)
     canvas = _Canvas(WIDTH, height, color)
 
     canvas.image.alpha_composite(Image.open(ROOT / "assets/logo.png").convert("RGBA"), (MARGIN - 1, MARGIN - 5))
@@ -205,31 +239,26 @@ def draw_poster(name, details, color, sections, icons):
     canvas.text(x + 12, y + 9, name, TEXT, big)
     canvas.text(x + 12, y + 25, details, DIM, thin)
 
-    y = MARGIN + header - 4
+    y = MARGIN + HEADER - 4
     cell = (WIDTH - 2 * MARGIN - 2 * PAD - (COLUMNS - 1) * GAP) // COLUMNS
-    for title, rows, entries in sections:
+    for title, entries in sections:
         canvas.text(MARGIN + 3, y + 5, title, ACCENT, small)
         y += 14
-        tall = _section_height(rows)
-        canvas.put(_panel(WIDTH - 2 * MARGIN, tall), MARGIN, y)
-        for index in range(rows * COLUMNS):
-            cx = MARGIN + PAD + index % COLUMNS * (cell + GAP)
-            cy = y + PAD + index // COLUMNS * (CELL_HEIGHT + GAP)
-            canvas.put(_cell(cell, CELL_HEIGHT), cx, cy)
-            if index >= len(entries):
-                middle = cx + cell // 2, cy + CELL_HEIGHT // 2
-                for i, j in ((3, 0), (0, 3)):
-                    canvas.pen.line((middle[0] - i, middle[1] - j, middle[0] + i, middle[1] + j), _rgb(PANEL_LIGHT))
-                continue
-            emulator, key, tags = entries[index]
-            if key in icons:
-                icon = _icon(icons[key])
-                canvas.image.alpha_composite(icon, (cx + 5 + (ICON - icon.width) // 2, cy + (CELL_HEIGHT - icon.height) // 2))
-            left = cx + ICON + 11
-            canvas.fitted(left, cy + 6, cell - ICON - 14, emulator, TEXT)
-            for tag, tag_color in tags:
-                left += canvas.tag(left, cy + 14, tag, tag_color) + 2
-        y += tall + 4
+        rows, heights = heights[:_rows(entries)], heights[_rows(entries):]
+        canvas.put(_panel(WIDTH - 2 * MARGIN, 2 * PAD + sum(rows) + (len(rows) - 1) * GAP), MARGIN, y)
+        y += PAD
+        for row, tall in enumerate(rows):
+            for column in range(COLUMNS):
+                x = MARGIN + PAD + column * (cell + GAP)
+                canvas.put(_cell(cell, tall), x, y)
+                index = row * COLUMNS + column
+                if index < len(entries):
+                    emulator, key, tags = entries[index]
+                    canvas.entry(x, y, cell, tall, emulator, _icon(icons[key], size) if key in icons else None, size, tags)
+                else:
+                    canvas.plus(x + cell // 2, y + tall // 2)
+            y += tall + GAP
+        y += PAD - GAP + 4
     canvas.text(MARGIN + 3, y + 5, "No keys or BIOS bundled", DIM, thin)
 
     out = io.BytesIO()

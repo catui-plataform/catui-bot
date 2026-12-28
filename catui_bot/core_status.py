@@ -1,5 +1,5 @@
 """What runs on each platform, from the catalog of the store, as a poster."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -28,7 +28,8 @@ class Status:
     platform: str
     architecture: str
     build: str
-    sections: list  # [(title, rows, [(emulator, icon, tags)])], icon as (repository, path, sha)
+    sections: list  # [(title, [(emulator, icon, tags)])], icon as (repository, path, sha)
+    height: int = 0
 
     @property
     def name(self):
@@ -37,23 +38,23 @@ class Status:
     @property
     def filename(self):
         """With what the poster is made of, so a different one has another name."""
-        made_of = json.dumps([self.build, self.sections]).encode() + Path(poster.__file__).read_bytes()
+        made_of = json.dumps([self.build, self.sections, self.height]).encode() + Path(poster.__file__).read_bytes()
         return f"catui-{self.platform}-{self.architecture}-{hashlib.sha256(made_of).hexdigest()[:12]}.png"
 
     @property
     def description(self):
         """The poster in words, for who cannot see it."""
         lists = [f"{title}: " + ", ".join(f"{emulator} ({'/'.join(tag for tag, _ in tags)})" for emulator, _, tags in entries)
-                 for title, _, entries in self.sections if entries]
+                 for title, entries in self.sections]
         return ". ".join([f"CATui for {self.name}, {self.build}, {self.architecture}", *lists])[:1024]
 
     def icons(self):
-        return {icon for _, _, entries in self.sections for _, icon, _ in entries}
+        return {icon for _, entries in self.sections for _, icon, _ in entries}
 
     def draw(self, pictures):
         """pictures: icon -> its file."""
         color = PLATFORMS.get(self.platform, ("", 0x8D93A3))[1]
-        return poster.draw_poster(self.name, f"{self.build} // {self.architecture}", color, self.sections, pictures)
+        return poster.draw_poster(self.name, f"{self.build} // {self.architecture}", color, self.sections, pictures, self.height)
 
 
 def _icon(item, files):
@@ -76,9 +77,6 @@ def platform_statuses(catalog, release, files):
     for item in catalog["items"]:
         if item["category"] in SECTIONS:
             targets.setdefault((item["platform"], item["architecture"]), []).append(item)
-    # the same rows on every platform, so all the posters have the same size
-    rows = {category: max((poster.rows_for(sum(item["category"] == category for item in items)) for items in targets.values()), default=0)
-            for category in SECTIONS}
     order = list(PLATFORMS)
     statuses = []
     for platform, architecture in sorted(targets, key=lambda key: (order.index(key[0]) if key[0] in order else len(order), key)):
@@ -88,13 +86,15 @@ def platform_statuses(catalog, release, files):
             # a console that is new in the store still shows up, at the end and in gray
             entries = [(item["title"], _icon(item, files), SYSTEMS.get(item["system"].upper(), [(item["system"].upper(), 0x5D6B82)]))
                        for item in items]
-            if rows[category]:
-                sections.append((title, rows[category], entries))
+            if entries:
+                sections.append((title, entries))
         # the release may not have this platform
         released = release and any(platform in asset.lower() for asset in release["assets"])
         build = f"Build {release['tag'].removeprefix('v')}" if released else "In development"
         statuses.append(Status(platform, architecture, build, sections))
-    return statuses
+    # all of them as tall as the one with the most
+    height = max((poster.natural_height(status.sections) for status in statuses), default=0)
+    return [replace(status, height=height) for status in statuses]
 
 
 def posted_status(components):

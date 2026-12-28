@@ -14,7 +14,7 @@ from catui_bot.config import CATUI_REPO, STORE_REPO, Config
 from catui_bot.core_status import platform_statuses, posted_status
 from catui_bot.discord_app import Bot
 from catui_bot.http import RemoteError
-from catui_bot.poster import SCALE, WIDTH
+from catui_bot.poster import SCALE, WIDTH, _lines
 
 RELEASE = {"tag": "v1.0.1", "assets": ["CATui-1.0.1-linux.zip", "CATui-1.0.1-windows-unsigned.zip"]}
 
@@ -50,15 +50,25 @@ class StatusTests(unittest.TestCase):
             item("pcsx2_standalone", "PCSX2", "PS2", platform="linux", category="seamless"), item("mesen", "Mesen", "NES")), RELEASE, {})
         self.assertEqual([(status.name, status.architecture, status.build) for status in statuses],
                          [("Windows", "x86_64", "Build 1.0.1"), ("Linux", "x86_64", "Build 1.0.1"), ("Android", "arm32", "In development")])
-        self.assertEqual([(title, len(entries)) for title, _, entries in statuses[1].sections], [("Libretro", 0), ("Seamless", 1)])
+        self.assertEqual([title for title, _ in statuses[1].sections], ["Seamless"])
         self.assertEqual(statuses[1].description, "CATui for Linux, Build 1.0.1, x86_64. Seamless: PCSX2 (PS2)")
 
     def test_posters_have_the_same_size(self):
         items = [item(f"core{n}", "Core", "NES") for n in range(7)] + [item("mesen", "Mesen", "NES", platform="linux")]
         items += [item(f"emu{n}_standalone", "Emulator", "PS2", platform="linux", category="seamless") for n in range(4)]
         statuses = platform_statuses(catalog(*items), RELEASE, {})
-        self.assertEqual([[rows for _, rows, _ in status.sections] for status in statuses], [[3, 2], [3, 2]])
-        self.assertEqual(len({Image.open(io.BytesIO(status.draw({}))).size for status in statuses}), 1)
+        items += [item("gpsp", "gpSP", "GBA", platform="android", architecture="arm32")]
+        statuses = platform_statuses(catalog(*items), RELEASE, {})
+        self.assertEqual({Image.open(io.BytesIO(status.draw({}))).size for status in statuses}, {(WIDTH * SCALE, statuses[0].height * SCALE)})
+
+    def test_names_in_a_cell(self):
+        def lines(text, room, two):
+            return _lines(text, room, two)[0]
+        self.assertEqual(lines("Mesen", 80, False), ["Mesen"])
+        self.assertEqual(lines("Genesis Plus GX", 85, True), ["Genesis", "Plus GX"])
+        self.assertEqual(lines("Mupen64Plus-Next", 85, True), ["Mupen64Plus-", "Next"])
+        self.assertEqual(lines("Mupen64Plus-Next", 97, False), ["Mupen64Plus-Next"])
+        self.assertTrue(lines("Mupen64Plus-Next", 60, False)[0].endswith("..."))
 
     def test_icons(self):
         path = "store/windows/x86_64/seamless/rpcs3/icon"
