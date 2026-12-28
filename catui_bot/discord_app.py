@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import re
@@ -11,7 +12,7 @@ from discord import app_commands
 from discord.ext import tasks
 from .commits import commits_message
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
-from .core_status import card_contents, card_platform, folder, icon_sources, listed, status_cards
+from .core_status import platform_statuses, posted_status
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
 from .release_notes import MESSAGE_LIMIT, format_release, mentions_release
@@ -19,7 +20,7 @@ from .security import authorized, safe_text
 from .service import Service
 from .state import State
 from .upstream import Upstream
-from .discord_io import DiscordIO, DiscordRequestFailed, DiscordUnavailable
+from .discord_io import DiscordIO, DiscordRequestFailed
 
 log = logging.getLogger("catui")
 
@@ -763,9 +764,8 @@ class Bot(discord.Client):
         self.commits_channel = None
         self.last_status_scan = float("-inf")
         self.status_channel = None
-        self.status_lock = asyncio.Lock()
-        self.core_icons = None
-        self.failed_icons = set()
+        self.poster_lock = asyncio.Lock()
+        self.core_icons = {}
 
     def allowed(self, user, guild, channel):
         return self.private_ready and authorized(user, guild, channel, self.config, self.state)
@@ -1251,11 +1251,12 @@ class Bot(discord.Client):
                 return
             await self.discord_io.call(interaction.followup.send, **commits_message(commits), ephemeral=True)
 
-        @self.tree.command(name="status-preview", description="See the cards of cores and emulators of each platform, from the store", guild=guild)
+        @self.tree.command(name="status-preview", description="See the posters of the cores and emulators of each platform, from the store", guild=guild)
         async def status_preview_cmd(interaction: discord.Interaction):
             await self.discord_io.call(interaction.response.defer, ephemeral=True)
-            for card in await self.core_status_cards():
-                await self.discord_io.call(interaction.followup.send, view=card, ephemeral=True)
+            for status in await self.core_statuses():
+                view, file = await self.poster_message(status)
+                await self.discord_io.call(interaction.followup.send, view=view, file=file, ephemeral=True)
 
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
@@ -1463,61 +1464,45 @@ class Bot(discord.Client):
             log.info("Published %d CATui commits", len(missing))
         self.state.mark_commits(*(commit["key"] for commit in new))
 
-    async def core_icon(self, sources):
-        """The emoji of the first source that works, uploaded if the bot does not have it yet."""
-        for name, repository, path in sources:
-            if name in self.core_icons:
-                return self.core_icons[name]
-            if name in self.failed_icons:
-                continue
-            try:
-                image = await self.service.upstream.file(repository, path)
-                emoji = await self.discord_io.call(self.create_application_emoji, name=name, image=image)
-            except DiscordUnavailable:
-                raise  # a rate limit says nothing about the icon
-            except (RemoteError, DiscordRequestFailed) as exc:
-                log.warning("Could not use %s as an icon: %s", path, type(exc).__name__)
-                self.failed_icons.add(name)  # until the bot restarts
-                continue
-            self.core_icons[name] = str(emoji)
-            return self.core_icons[name]
-        return ""
+    async def core_statuses(self):
+        upstream = self.service.upstream
+        return platform_statuses(await upstream.content("catalog.json"), await upstream.catui_release(), await upstream.store_files())
 
-    async def load_core_icons(self, catalog):
-        if self.core_icons is None:
-            self.core_icons = {emoji.name: str(emoji) for emoji in await self.discord_io.call(self.fetch_application_emojis)}
-        files = await self.service.upstream.store_files()
-        return {folder(item): await self.core_icon(icon_sources(item, files)) for item in listed(catalog)}
-
-    async def core_status_cards(self):
-        async with self.status_lock:
-            catalog = await self.service.upstream.content("catalog.json")
-            release = await self.service.upstream.catui_release()
-            return status_cards(catalog, release, await self.load_core_icons(catalog))
+    async def poster_message(self, status):
+        """The view and the file of the poster of a platform."""
+        async with self.poster_lock:
+            for icon in status.icons() - self.core_icons.keys():
+                try:
+                    self.core_icons[icon] = await self.service.upstream.file(*icon[:2])
+                except RemoteError as exc:
+                    log.warning("Could not read the icon %s: HTTP %s", icon[1], exc.status)
+            picture = await asyncio.to_thread(status.draw, dict(self.core_icons))
+        view = discord.ui.LayoutView(timeout=None)
+        view.add_item(discord.ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{status.filename}", description=status.description)))
+        return view, discord.File(io.BytesIO(picture), status.filename)
 
     async def update_core_status(self):
-        cards = await self.core_status_cards()
+        statuses = await self.core_statuses()
         if self.status_channel is None:
             self.status_channel = await self.announcement_channel(self.config.status_channel_id)
             if self.status_channel is None:
                 return
-        # found in the channel instead of remembered, so a deleted card comes back and a lost state repeats nothing
+        # found in the channel instead of remembered, so a deleted poster comes back and a lost state repeats nothing
         posted = {}
         async for message in self.status_channel.history(limit=100):
-            if message.author.id == self.user.id:
-                contents = card_contents(message.components)
-                posted.setdefault(card_platform(contents), (message, contents))
-        for card in cards:
-            contents = card_contents(card.children)
-            platform = card_platform(contents)
-            message, current = posted.get(platform, (None, None))
-            if message is None:
-                await self.discord_io.call(self.status_channel.send, view=card)
-            elif current != contents:
-                await self.discord_io.call(message.edit, view=card)
-            else:
+            found = posted_status(message.components) if message.author.id == self.user.id else None
+            if found:
+                posted.setdefault(found[:2], (message, found[2]))
+        for status in statuses:
+            message, filename = posted.get((status.platform, status.architecture), (None, ""))
+            if filename == status.filename:
                 continue
-            log.info("Updated the core status of %s", " ".join(platform))
+            view, file = await self.poster_message(status)
+            if message is None:
+                await self.discord_io.call(self.status_channel.send, view=view, file=file)
+            else:
+                await self.discord_io.call(message.edit, view=view, attachments=[file])
+            log.info("Updated the core status of %s", status.name)
 
     async def scan_cores(self):
         report = await self.service.scan()
