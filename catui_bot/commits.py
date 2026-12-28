@@ -5,7 +5,7 @@ import discord
 from .config import CATUI_REPO
 from .release_notes import strip_emojis
 
-SHOWN = 12
+SHOWN = 10
 COLOR = 0xF28C28
 
 
@@ -18,12 +18,10 @@ def commit_from_github(item):
     parents = item.get("parents") or []
     if not title or not re.fullmatch(r"[a-f0-9]{40}", sha) or len(parents) > 1:
         return None
-    account = item.get("author") or {}
     return {
         "sha": sha,
         "title": title,
         "parent": str(parents[0].get("sha") or "") if parents else "",
-        "author": str(account.get("login") or author.get("name") or "")[:80],
         "date": str((details.get("committer") or author).get("date") or ""),
         # a rebase changes the sha but keeps these
         "key": f"{author.get('date')} {title}",
@@ -35,8 +33,8 @@ def split_title(title):
     title = strip_emojis(title).replace("`", "")
     match = re.match(r"^([A-Za-z][\w./ -]{0,30}?)(?:\([^)]*\))?!?:\s+(\S.*)$", title)
     area, text = match.groups() if match else ("", title)
-    if len(text) > 150:
-        text = text[:147].rstrip() + "..."
+    if len(text) > 120:
+        text = text[:117].rstrip() + "..."
     return area.lower(), text[:1].upper() + text[1:]
 
 
@@ -50,26 +48,20 @@ def commits_url(commits):
     return f"{base}/commits/{commits[0]['sha']}"
 
 
-def escape(text):
-    return re.sub(r"([\\*_~|<>\[\]])", r"\\\1", text)
-
-
 def commits_embed(commits):
-    authors = {commit["author"] for commit in commits}
     lines = []
     for commit in commits[:SHOWN]:
         area, text = split_title(commit["title"])
-        line = f"`{area}` {escape(text)}" if area else escape(text)
-        if len(authors) > 1 and commit["author"]:
-            line += f" - {escape(commit['author'])}"
-        lines.append(line)
+        text = re.sub(r"([\\*_~|<>\[\]])", r"\\\1", text)
+        lines.append(f"`{area}` {text}" if area else text)
+        if len(commits) == 1:
+            break  # the button already opens it
+        lines.append(f"-# [{commit['sha'][:7]}]({commits_url([commit])})")
     if len(commits) > SHOWN:
         lines.append(f"... {len(commits) - SHOWN} more")
 
     title = "New commit" if len(commits) == 1 else f"{len(commits)} new commits"
     embed = discord.Embed(title=title, description="\n".join(lines), color=COLOR)
-    if len(authors) == 1 and commits[0]["author"]:
-        embed.set_footer(text="by " + commits[0]["author"])
     try:
         embed.timestamp = datetime.fromisoformat(commits[0]["date"].replace("Z", "+00:00"))
     except ValueError:

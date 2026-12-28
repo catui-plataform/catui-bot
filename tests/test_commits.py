@@ -12,11 +12,14 @@ from catui_bot.discord_app import Bot
 from catui_bot.discord_io import DiscordRequestFailed
 
 
-def github_commit(number, title, *, login="arthiee4", parents=1, sha=None):
+def github_commit(number, title, *, parents=1, sha=None):
     date = f"2026-12-28T00:{number // 60:02d}:{number % 60:02d}Z"
     return {"sha": sha or f"{number:040x}", "parents": [{"sha": f"{number - 1:040x}"}] * parents,
-            "commit": {"message": title + "\n\nBody", "author": {"name": "Name", "date": date}, "committer": {"date": date}},
-            "author": {"login": login, "avatar_url": "https://avatars.githubusercontent.com/u/1"}}
+            "commit": {"message": title + "\n\nBody", "author": {"name": "Name", "date": date}, "committer": {"date": date}}}
+
+
+def link(number):
+    return f"-# [{number:040x}"[:11] + f"](https://github.com/catui-plataform/catui/commit/{number:040x})"
 
 
 def commit(number, title, **kwargs):
@@ -28,19 +31,15 @@ class CardTests(unittest.TestCase):
         self.assertEqual(split_title("profile: add songs"), ("profile", "Add songs"))
         self.assertEqual(split_title("ui: add `picker`"), ("ui", "Add picker"))
         self.assertEqual(split_title("CATui 1.0.1"), ("", "CATui 1.0.1"))
-        self.assertEqual(len(split_title("ui: " + "x" * 300)[1]), 150)
+        self.assertEqual(len(split_title("ui: " + "x" * 300)[1]), 120)
 
     def test_card(self):
         embed = commits_embed([commit(3, "CATui 1.0.1"), commit(2, "home: second"), commit(1, "ui: first [a]")])
         self.assertEqual(embed.title, "3 new commits")
-        self.assertEqual(embed.description, "CATui 1.0.1\n`home` Second\n`ui` First \\[a\\]")
-        self.assertEqual(embed.footer.text, "by arthiee4")
-        self.assertEqual(commits_embed([commit(1, "ui: one")]).title, "New commit")
-
-    def test_several_authors_are_named_on_their_lines(self):
-        embed = commits_embed([commit(2, "ui: b", login="some_one"), commit(1, "ui: a")])
-        self.assertEqual(embed.description, "`ui` B - some\\_one\n`ui` A - arthiee4")
+        self.assertEqual(embed.description, f"CATui 1.0.1\n{link(3)}\n`home` Second\n{link(2)}\n`ui` First \\[a\\]\n{link(1)}")
         self.assertIsNone(embed.footer.text)
+        single = commits_embed([commit(1, "ui: one")])
+        self.assertEqual((single.title, single.description), ("New commit", "`ui` One"))
 
     def test_link_opens_only_these_commits(self):
         base = "https://github.com/catui-plataform/catui"
@@ -49,7 +48,7 @@ class CardTests(unittest.TestCase):
         self.assertEqual(commits_url([commit(2, "ui: b"), commit(1, "first", parents=0)]), f"{base}/commits/{2:040x}")
 
     def test_a_big_push_fits_one_card(self):
-        embed = commits_embed([commit(n, f"area{n}: " + "x" * 200) for n in range(50, 0, -1)])
+        embed = commits_embed([commit(n, f"area{n}{'y' * 24}: " + "x" * 200) for n in range(50, 0, -1)])
         self.assertLessEqual(len(embed.description), 4096)
         self.assertIn(f"... {50 - SHOWN} more", embed.description)
 
@@ -128,7 +127,7 @@ class WatcherTests(unittest.IsolatedAsyncioTestCase):
             await self.check(commit(2, "ui: b"), commit(1, "ui: a"))
         self.channel.send = send
         await self.check(commit(3, "ui: c"), commit(2, "ui: b"), commit(1, "ui: a"))
-        self.assertEqual([embed.description for embed in self.sent], ["`ui` B\n`ui` A", "`ui` C"])
+        self.assertEqual([embed.description for embed in self.sent], [f"`ui` B\n{link(2)}\n`ui` A\n{link(1)}", "`ui` C"])
 
     async def test_preview_is_private_and_changes_nothing(self):
         self.bot.monitor = MagicMock()
