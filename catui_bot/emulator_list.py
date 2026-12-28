@@ -2,6 +2,7 @@
 import logging
 import discord
 from discord import ui
+from .core_status import NOTICE
 
 log = logging.getLogger("catui")
 
@@ -67,6 +68,8 @@ class StatusView(ui.LayoutView):
         super().__init__(timeout=None)
         for filename, _, words in pages:
             self.add_item(ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{filename}", description=words)))
+        if pages:
+            self.add_item(ui.TextDisplay(NOTICE))
         self.add_item(ui.ActionRow(_ListButton(bot)))
 
     async def on_error(self, interaction, error, item):

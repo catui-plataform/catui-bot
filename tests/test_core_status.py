@@ -157,6 +157,11 @@ class ListTests(unittest.IsolatedAsyncioTestCase):
         await button.callback(interaction)
         self.assertTrue(interaction.response.send_message.call_args.kwargs["ephemeral"])
 
+    async def test_message_says_where_it_comes_from(self):
+        view = StatusView(None, [("a.png", b"", "words"), ("b.png", b"", "words")])
+        self.assertEqual([component["type"] for component in view.to_components()], [12, 12, 10, 1])
+        self.assertIn("[CATui store](https://github.com/catui-plataform/catui-store)", view.children[2].content)
+
     async def test_button_answers_after_a_restart(self):
         self.assertTrue(StatusView(None).is_persistent())
         self.assertEqual(StatusView(None).children[0].children[0].custom_id, "catui:emulators")
@@ -202,7 +207,7 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
     def received(view, files):
         """The components as they come back from Discord, the attachments with their addresses."""
         components = view.to_components()
-        for component, file in zip(components[:-1], files, strict=True):
+        for component, file in zip([component for component in components if component["type"] == 12], files, strict=True):
             media = component["items"][0]["media"]
             assert media["url"] == f"attachment://{file.filename}"
             media["url"] = f"https://cdn.discordapp.com/attachments/1/2/{file.filename}?ex=1"

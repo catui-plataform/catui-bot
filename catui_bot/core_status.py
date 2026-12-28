@@ -8,6 +8,7 @@ from .config import CATUI_REPO, STORE_REPO
 
 KINDS = {"cores": "Libretro", "seamless": "Seamless"}
 NOTE = "No keys or BIOS bundled"
+NOTICE = f"-# Updated automatically from the [CATui store](https://github.com/{STORE_REPO})"
 
 # family -> (label, name, name of the drawing), in rows of seven; those not in the store are faded
 FAMILIES = {
