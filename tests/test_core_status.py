@@ -50,7 +50,15 @@ class StatusTests(unittest.TestCase):
             item("pcsx2_standalone", "PCSX2", "PS2", platform="linux", category="seamless"), item("mesen", "Mesen", "NES")), RELEASE, {})
         self.assertEqual([(status.name, status.architecture, status.build) for status in statuses],
                          [("Windows", "x86_64", "Build 1.0.1"), ("Linux", "x86_64", "Build 1.0.1"), ("Android", "arm32", "In development")])
-        self.assertEqual([title for title, _ in statuses[1].sections], ["Seamless"])
+        self.assertEqual([(title, len(entries)) for title, _, entries in statuses[1].sections], [("Libretro", 0), ("Seamless", 1)])
+        self.assertEqual(statuses[1].description, "CATui for Linux, Build 1.0.1, x86_64. Seamless: PCSX2 (PS2)")
+
+    def test_posters_have_the_same_size(self):
+        items = [item(f"core{n}", "Core", "NES") for n in range(7)] + [item("mesen", "Mesen", "NES", platform="linux")]
+        items += [item(f"emu{n}_standalone", "Emulator", "PS2", platform="linux", category="seamless") for n in range(4)]
+        statuses = platform_statuses(catalog(*items), RELEASE, {})
+        self.assertEqual([[rows for _, rows, _ in status.sections] for status in statuses], [[3, 2], [3, 2]])
+        self.assertEqual(len({Image.open(io.BytesIO(status.draw({}))).size for status in statuses}), 1)
 
     def test_icons(self):
         path = "store/windows/x86_64/seamless/rpcs3/icon"

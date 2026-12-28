@@ -182,15 +182,18 @@ def _icon(data):
     return picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), Image.LANCZOS)
 
 
-def _section_height(entries):
-    rows = -(-len(entries) // COLUMNS)
+def rows_for(count):
+    return -(-count // COLUMNS)
+
+
+def _section_height(rows):
     return 2 * PAD + rows * CELL_HEIGHT + (rows - 1) * GAP
 
 
 def draw_poster(name, details, color, sections, icons):
-    """A PNG. sections: [(title, [(emulator, key of the icon, [(tag, color)])])]; icons: key -> picture file."""
+    """A PNG. sections: [(title, rows, [(emulator, key of the icon, [(tag, color)])])]; icons: key -> picture file."""
     header = 50
-    height = MARGIN + header + sum(18 + _section_height(entries) for _, entries in sections) + MARGIN + 11
+    height = MARGIN + header + sum(18 + _section_height(rows) for _, rows, _ in sections) + MARGIN + 11
     canvas = _Canvas(WIDTH, height, color)
 
     canvas.image.alpha_composite(Image.open(ROOT / "assets/logo.png").convert("RGBA"), (MARGIN - 1, MARGIN - 5))
@@ -204,12 +207,12 @@ def draw_poster(name, details, color, sections, icons):
 
     y = MARGIN + header - 4
     cell = (WIDTH - 2 * MARGIN - 2 * PAD - (COLUMNS - 1) * GAP) // COLUMNS
-    for title, entries in sections:
+    for title, rows, entries in sections:
         canvas.text(MARGIN + 3, y + 5, title, ACCENT, small)
         y += 14
-        tall = _section_height(entries)
+        tall = _section_height(rows)
         canvas.put(_panel(WIDTH - 2 * MARGIN, tall), MARGIN, y)
-        for index in range(-(-len(entries) // COLUMNS) * COLUMNS):
+        for index in range(rows * COLUMNS):
             cx = MARGIN + PAD + index % COLUMNS * (cell + GAP)
             cy = y + PAD + index // COLUMNS * (CELL_HEIGHT + GAP)
             canvas.put(_cell(cell, CELL_HEIGHT), cx, cy)

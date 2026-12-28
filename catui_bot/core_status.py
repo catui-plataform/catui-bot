@@ -28,7 +28,7 @@ class Status:
     platform: str
     architecture: str
     build: str
-    sections: list  # [(title, [(emulator, icon, tags)])], icon as (repository, path, sha)
+    sections: list  # [(title, rows, [(emulator, icon, tags)])], icon as (repository, path, sha)
 
     @property
     def name(self):
@@ -44,11 +44,11 @@ class Status:
     def description(self):
         """The poster in words, for who cannot see it."""
         lists = [f"{title}: " + ", ".join(f"{emulator} ({'/'.join(tag for tag, _ in tags)})" for emulator, _, tags in entries)
-                 for title, entries in self.sections]
+                 for title, _, entries in self.sections if entries]
         return ". ".join([f"CATui for {self.name}, {self.build}, {self.architecture}", *lists])[:1024]
 
     def icons(self):
-        return {icon for _, entries in self.sections for _, icon, _ in entries}
+        return {icon for _, _, entries in self.sections for _, icon, _ in entries}
 
     def draw(self, pictures):
         """pictures: icon -> its file."""
@@ -76,6 +76,9 @@ def platform_statuses(catalog, release, files):
     for item in catalog["items"]:
         if item["category"] in SECTIONS:
             targets.setdefault((item["platform"], item["architecture"]), []).append(item)
+    # the same rows on every platform, so all the posters have the same size
+    rows = {category: max((poster.rows_for(sum(item["category"] == category for item in items)) for items in targets.values()), default=0)
+            for category in SECTIONS}
     order = list(PLATFORMS)
     statuses = []
     for platform, architecture in sorted(targets, key=lambda key: (order.index(key[0]) if key[0] in order else len(order), key)):
@@ -85,8 +88,8 @@ def platform_statuses(catalog, release, files):
             # a console that is new in the store still shows up, at the end and in gray
             entries = [(item["title"], _icon(item, files), SYSTEMS.get(item["system"].upper(), [(item["system"].upper(), 0x5D6B82)]))
                        for item in items]
-            if entries:
-                sections.append((title, entries))
+            if rows[category]:
+                sections.append((title, rows[category], entries))
         # the release may not have this platform
         released = release and any(platform in asset.lower() for asset in release["assets"])
         build = f"Build {release['tag'].removeprefix('v')}" if released else "In development"
