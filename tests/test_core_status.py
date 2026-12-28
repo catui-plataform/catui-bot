@@ -14,7 +14,7 @@ from catui_bot.config import CATUI_REPO, ROOT, STORE_REPO, Config
 from catui_bot.core_status import CONSOLES, Board, is_poster
 from catui_bot.discord_app import Bot
 from catui_bot.discord_io import DiscordRequestFailed
-from catui_bot.emulator_search import SearchModal, StatusView, answer
+from catui_bot.emulator_list import MOST_TEXT, EmulatorList, StatusView, list_texts
 from catui_bot.http import RemoteError
 
 RELEASE = {"tag": "v1.0.1", "assets": ["CATui-1.0.1-linux.zip", "CATui-1.0.1-windows-unsigned.zip"]}
@@ -45,14 +45,6 @@ def board(items=STORE, release=RELEASE, files=None):
     return Board({"items": list(items)}, release, files or {})
 
 
-def texts(items):
-    found = []
-    for component in items:
-        found += [value for value in (getattr(component, "content", None),) if value]
-        found += texts(getattr(component, "children", ()))
-    return found
-
-
 class BoardTests(unittest.TestCase):
     def test_emulators_and_consoles(self):
         full = board()
@@ -62,16 +54,17 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(full.emulators["dolphin"].consoles, ["GC", "WII"])
         self.assertEqual(full.emulators["mgba"].consoles, ["GBA", "GB", "GBC"])
         self.assertEqual((full.version, full.unreleased, full.note), ("1.0.1", ["android"], "No keys or BIOS bundled // android in development"))
-        self.assertTrue(full.description.startswith("CATui 1.0.1 runs 10 consoles: PlayStation 2, PlayStation 4, Nintendo GameCube"))
+        self.assertEqual([(family, [emulator.title for emulator in emulators]) for family, emulators in full.by_family()],
+                         [("PlayStation", ["PCSX2", "shadPS4"]), ("Nintendo", ["Dolphin", "Eden", "Eglantine", "Lichii", "mGBA"]), ("Sega", ["Genesis Plus GX"])])
 
     def test_every_console_has_its_drawing(self):
-        self.assertEqual(len({label for label, _, _ in CONSOLES}), len(CONSOLES))
-        for _, _, art in CONSOLES:
+        self.assertEqual(len({label for label, _, _, _ in CONSOLES}), len(CONSOLES))
+        for _, _, art, _ in CONSOLES:
             self.assertTrue((ROOT / f"assets/consoles/{art}.png").is_file(), art)
 
     def test_new_console_shows_up_at_the_end(self):
         full = board([*STORE, item("new", "New", "Jaguar")])
-        self.assertEqual((full.consoles[-1], len(full.consoles)), (("JAGUAR", "Jaguar", ""), len(CONSOLES) + 1))
+        self.assertEqual((full.consoles[-1], len(full.consoles)), (("JAGUAR", "Jaguar", "", "Others"), len(CONSOLES) + 1))
         self.assertEqual([emulator.title for emulator in full.of_console("JAGUAR")], ["New"])
 
     def test_icons(self):
@@ -87,28 +80,26 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(names[0].filename, names[1].filename)
         self.assertEqual(len({full.filename for full in names}), 4)
 
-    def test_search(self):
-        full = board()
-        for typed, labels, found in (
-                ("eden", [], ["Eden"]), ("  EDEN ", [], ["Eden"]), ("edne", [], ["Eden"]), ("ps2", ["PS2"], ["PCSX2"]),
-                ("PlayStation 2", ["PS2"], ["PCSX2"]), ("switch", ["SWITCH"], ["Eden"]), ("switch 2", ["SWITCH 2"], ["Eglantine", "Lichii"]),
-                ("wii", ["WII"], ["Dolphin"]), ("game boy", ["GB", "GBC", "GBA"], ["mGBA"]), ("genesis", ["MD"], ["Genesis Plus GX"]), ("ps5", ["PS5"], []),
-                ("game cube", ["GC"], ["Dolphin"]), ("mario", [], []), ("", [], []), ("x", [], []), ("!!", [], [])):
-            with self.subTest(typed=typed):
-                result = full.search(typed)
-                self.assertEqual((result[0], [emulator.title for emulator in result[1]]), (labels, found))
-        self.assertEqual([emulator.title for emulator in full.search("nintendo")[1]], ["Dolphin", "Eden", "Eglantine", "Lichii", "mGBA"])
-
 
 class PictureTests(unittest.TestCase):
-    def test_picture(self):
+    def test_pictures_are_wide_strips(self):
         full = board()
-        data = full.draw({icon: picture() for icon in list(full.icons())[:5]})
-        shown = Image.open(io.BytesIO(data))
-        self.assertEqual((shown.format, shown.width), ("PNG", poster.WIDTH * poster.SCALE))
-        self.assertLess(len(data), 2_000_000)
-        lots = board([*STORE, *(item(f"core{n}", f"Core {n}", "SNES") for n in range(200))])
-        self.assertEqual(Image.open(io.BytesIO(lots.draw({}))).size, shown.size)
+        pages = full.draw({icon: picture() for icon in list(full.icons())[:5]})
+        self.assertEqual([name for name, _, _ in pages], [full.filename, full.filename.replace(".png", "-2.png")])
+        self.assertTrue(pages[0][2].startswith("CATui 1.0.1 runs: PlayStation 2, PlayStation 4, Nintendo GameCube, Nintendo Wii, Nintendo Switch"))
+        self.assertTrue(pages[1][2].startswith("Not yet: PS1, PS3, PS5"))
+        for _, png, _ in pages:
+            shown = Image.open(io.BytesIO(png))
+            self.assertEqual((shown.format, shown.width), ("PNG", poster.WIDTH * poster.SCALE))
+            self.assertGreater(shown.width / shown.height, 1.4)
+
+    def test_more_consoles_are_more_strips_and_more_emulators_are_not(self):
+        lots = board([*STORE, *(item(f"core{n}", f"Core {n}", "GBA") for n in range(200))])
+        self.assertEqual(len(lots.draw({})), 2)
+        every = board([item(f"core{n}", f"Core {n}", label) for n, (label, _, _, _) in enumerate(CONSOLES)])
+        pages = every.draw({})
+        self.assertEqual(len(pages), 5)
+        self.assertEqual(len({name for name, _, _ in pages}), 5)
 
     def test_pile_is_centered_and_stops_growing(self):
         for count, pieces, number in ((1, 1, None), (2, 2, None), (4, 4, None), (5, 4, "+2"), (9, 4, "+6"), (150, 4, "+147")):
@@ -131,60 +122,45 @@ class PictureTests(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(small)).size, (128, 128))
 
 
-class SearchTests(unittest.IsolatedAsyncioTestCase):
+class ListTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.board = board()
-        self.emojis = {self.board.emulators["eden"].icon: discord.PartialEmoji(name="eden", id=5)}
-        self.bot = SimpleNamespace(status_board=AsyncMock(return_value=(self.board, self.emojis)))
-        self.interaction = SimpleNamespace(response=SimpleNamespace(defer=AsyncMock(), send_modal=AsyncMock()), followup=SimpleNamespace(send=AsyncMock()))
+        self.emojis = {self.board.emulators["pcsx2"].icon: discord.PartialEmoji(name="pcsx2", id=5)}
 
-    def answered(self):
-        sent = self.interaction.followup.send.call_args.kwargs
-        self.assertTrue(sent["ephemeral"])
-        self.interaction.response.defer.assert_awaited_with(ephemeral=True, thinking=True)
-        return "\n".join(texts(sent["view"].children))
+    async def test_window_lists_the_emulators_by_family(self):
+        window = EmulatorList(self.board, self.emojis).to_dict()
+        self.assertEqual(window["title"], "Emulators")
+        parts = [part["content"] for part in window["components"]]
+        self.assertEqual(parts[0], "### PlayStation\n<:pcsx2:5> **PCSX2**\n-# PlayStation 2 // Windows\n**shadPS4**\n-# PlayStation 4 // Windows")
+        self.assertIn("**Eden**\n-# Nintendo Switch // Windows, Linux", parts[1])
+        self.assertEqual(len(parts), 3)
 
-    async def test_menu_has_the_emulators_with_their_icons(self):
-        view = StatusView(self.bot, self.board, self.emojis)
-        menu = view.children[1].children[0]
-        self.assertEqual([option.label for option in menu.options][:2], ["Dolphin", "Eden"])
-        self.assertEqual((menu.options[0].description, menu.options[1].emoji.id), ("Nintendo GameCube, Nintendo Wii", 5))
-        menu._values = ["emulator:eden"]
-        with patch.object(type(menu), "values", property(lambda self: self._values)):
-            await menu.callback(self.interaction)
-        self.assertEqual(self.answered(), "## Eden\n-# Nintendo Switch\nEden emulator.\n**Windows**  Libretro, Seamless\n**Linux**  Seamless")
+    async def test_long_list_still_fits_a_window(self):
+        emoji = discord.PartialEmoji(name="a_long_name_12345678", id=1234567890123456789)
+        for count, words in ((30, "-# Super Nintendo // Windows"), (60, "Core 059 - SNES"), (300, "more")):
+            full = board([*STORE, *(item(f"core{n}", f"Core {n:03d}", "SNES") for n in range(count))])
+            texts = list_texts(full, {icon: emoji for icon in full.icons()})
+            self.assertLessEqual(sum(map(len, texts)), MOST_TEXT)
+            self.assertIn(words, "\n".join(texts))
+            self.assertEqual(len(texts), 3)
 
-    async def test_menu_has_the_consoles_when_there_are_too_many_emulators(self):
-        full = board([*STORE, *(item(f"core{n}", f"Core {n:02d}", "SNES") for n in range(30))])
-        menu = StatusView(self.bot, full, {}).children[1].children[0]
-        self.assertEqual(len(menu.options), 11)
-        self.assertEqual((menu.options[2].label, menu.options[2].value), ("Super Nintendo", "console:SNES"))
-        self.bot.status_board.return_value = full, {}
-        with patch.object(type(menu), "values", property(lambda self: ["console:SNES"])):
-            await menu.callback(self.interaction)
-        self.assertTrue(self.answered().endswith("-# +20 more, try a longer name"))
+    async def test_button_opens_the_window_for_anyone(self):
+        bot = SimpleNamespace(board=(self.board, self.emojis))
+        button = StatusView(bot).children[-1].children[0]
+        self.assertEqual((button.label, button.style), ("All emulators", discord.ButtonStyle.secondary))
+        interaction = SimpleNamespace(response=SimpleNamespace(send_modal=AsyncMock(), send_message=AsyncMock(), defer=AsyncMock()))
+        await button.callback(interaction)
+        window = interaction.response.send_modal.call_args.args[0]
+        self.assertIsInstance(window, EmulatorList)
+        await window.on_submit(interaction)
+        interaction.response.defer.assert_awaited_once_with()
+        bot.board = None
+        await button.callback(interaction)
+        self.assertTrue(interaction.response.send_message.call_args.kwargs["ephemeral"])
 
-    async def test_search_opens_a_window_and_answers_who_typed(self):
-        await StatusView(self.bot, self.board, self.emojis).children[-1].children[0].callback(self.interaction)
-        modal = self.interaction.response.send_modal.call_args.args[0]
-        self.assertIsInstance(modal, SearchModal)
-        for typed, expected in (("switch 2", "## Nintendo Switch 2\n**Eglantine**\n-# Nintendo Switch 2 // Windows\n**Lichii**\n-# Nintendo Switch 2 // Windows"),
-                                ("ps5", "## PlayStation 5\nNot in the store yet."),
-                                ("**@everyone**\n#", "## Results for \\*\\*@everyone\\*\\* #\nNothing found. Try the name of an emulator or of a console, like `eden` or `ps2`.")):
-            modal.text.component._value = typed
-            await modal.on_submit(self.interaction)
-            self.assertEqual(self.answered(), expected)
-
-    async def test_system_without_a_release_is_marked(self):
-        text = "\n".join(texts(answer(self.board, [], [self.board.emulators["mgba"]], {}).children))
-        self.assertIn("**Android**  Libretro - in development", text)
-
-    async def test_controls_answer_after_a_restart(self):
-        view = StatusView(self.bot)
-        self.assertTrue(view.is_persistent())
-        self.assertEqual([row.children[0].custom_id for row in view.children], ["catui:emulator", "catui:search"])
-        full = StatusView(self.bot, self.board, self.emojis)
-        self.assertEqual([row.children[0].custom_id for row in full.children[1:]], ["catui:emulator", "catui:search"])
+    async def test_button_answers_after_a_restart(self):
+        self.assertTrue(StatusView(None).is_persistent())
+        self.assertEqual(StatusView(None).children[0].children[0].custom_id, "catui:emulators")
 
 
 class UpdateTests(unittest.IsolatedAsyncioTestCase):
@@ -200,8 +176,8 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
             if operation != self.bot.tree.sync:
                 return await operation(*args, **kwargs)
 
-        async def send(*, view, file):
-            self.add(42, self.received(view, file))
+        async def send(*, view, files):
+            self.add(42, self.received(view, files))
 
         async def history(limit=None):
             for message in reversed(self.posts):
@@ -224,19 +200,20 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
         self.folder.cleanup()
 
     @staticmethod
-    def received(view, file):
-        """The components as they come back from Discord, the attachment with its address."""
+    def received(view, files):
+        """The components as they come back from Discord, the attachments with their addresses."""
         components = view.to_components()
-        media = components[0]["items"][0]["media"]
-        assert media["url"] == f"attachment://{file.filename}"
-        media["url"] = f"https://cdn.discordapp.com/attachments/1/2/{file.filename}?ex=1"
+        for component, file in zip(components[:-1], files, strict=True):
+            media = component["items"][0]["media"]
+            assert media["url"] == f"attachment://{file.filename}"
+            media["url"] = f"https://cdn.discordapp.com/attachments/1/2/{file.filename}?ex=1"
         return [_component_factory(component) for component in components]
 
     def add(self, author, components=()):
         message = SimpleNamespace(author=SimpleNamespace(id=author), components=components)
 
         async def edit(*, view, attachments):
-            message.components = self.received(view, attachments[0])
+            message.components = self.received(view, attachments)
             self.edits += 1
 
         async def delete():
@@ -263,9 +240,9 @@ class UpdateTests(unittest.IsolatedAsyncioTestCase):
         await self.bot.update_core_status()
         self.assertEqual((len(self.posts), self.edits), (3, 2))
 
-    async def test_the_three_old_posters_become_one_message(self):
+    async def test_old_messages_become_one(self):
         self.add(7)
-        for name in ("windows-x86_64", "linux-x86_64", "android-arm32"):
+        for name in ("windows-x86_64", "linux-x86_64", "android-arm32", "consoles"):
             self.add_old(f"catui-{name}-0123456789ab.png")
         first = self.posts[1]
         await self.bot.update_core_status()

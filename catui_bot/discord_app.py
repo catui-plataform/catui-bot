@@ -13,7 +13,7 @@ from discord.ext import tasks
 from .commits import commits_message
 from .config import CATUI_REPO, CATUI_REPO_SINCE, Config, CORE_IDS, CORE_NAMES, IMAGE_EXTS
 from .core_status import Board, is_poster
-from .emulator_search import StatusView
+from .emulator_list import StatusView
 from .http import HTTP, RemoteError
 from .llm import Assistant, AI_ERRORS
 from .poster import small_icon
@@ -1255,11 +1255,12 @@ class Bot(discord.Client):
                 return
             await self.discord_io.call(interaction.followup.send, **commits_message(commits), ephemeral=True)
 
-        @self.tree.command(name="status-preview", description="See the picture of the consoles and the emulator search, from the store", guild=guild)
+        @self.tree.command(name="status-preview", description="See the pictures of the consoles and the list of emulators, from the store", guild=guild)
         async def status_preview_cmd(interaction: discord.Interaction):
             await self.discord_io.call(interaction.response.defer, ephemeral=True)
-            view, file = await self.status_message(*await self.load_status_board())
-            await self.discord_io.call(interaction.followup.send, view=view, file=file, ephemeral=True)
+            board, _ = await self.load_status_board()
+            view, files = await self.status_message(board)
+            await self.discord_io.call(interaction.followup.send, view=view, files=files, ephemeral=True)
 
         await self.discord_io.call(self.tree.sync, guild=guild)
         for job in self.state.jobs("pending"):
@@ -1493,23 +1494,19 @@ class Bot(discord.Client):
             self.icon_files[icon] = await self.service.upstream.file(*icon[:2])
         return self.icon_files[icon]
 
-    async def status_board(self):
-        """The board of the last check and the emojis of its icons."""
-        return self.board or await self.load_status_board()
-
-    async def status_message(self, board, emojis):
-        """What to send: the picture of the consoles, with the menu and the search under it."""
+    async def status_message(self, board):
+        """What to send: the pictures of the consoles with the button under them, and their files."""
         files = {}
         for icon in board.icons():
             try:
                 files[icon] = await self.icon_file(icon)
             except RemoteError as exc:
                 log.warning("Could not read the icon %s: HTTP %s", icon[1], exc.status)
-        picture = await asyncio.to_thread(board.draw, files)
-        return StatusView(self, board, emojis), discord.File(io.BytesIO(picture), board.filename)
+        pages = await asyncio.to_thread(board.draw, files)
+        return StatusView(self, pages), [discord.File(io.BytesIO(png), filename) for filename, png, _ in pages]
 
     async def update_core_status(self):
-        board, emojis = await self.load_status_board()
+        board, _ = await self.load_status_board()
         if self.status_channel is None:
             self.status_channel = await self.announcement_channel(self.config.status_channel_id)
             if self.status_channel is None:
@@ -1519,14 +1516,14 @@ class Bot(discord.Client):
                   if message.author.id == self.user.id]
         posted = [(message, name) for message, name in posted if name]
         if not posted:
-            view, file = await self.status_message(board, emojis)
-            await self.discord_io.call(self.status_channel.send, view=view, file=file)
+            view, files = await self.status_message(board)
+            await self.discord_io.call(self.status_channel.send, view=view, files=files)
             log.info("Posted the core status")
             return
         message, name = posted.pop()
         if name != board.filename:
-            view, file = await self.status_message(board, emojis)
-            await self.discord_io.call(message.edit, view=view, attachments=[file])
+            view, files = await self.status_message(board)
+            await self.discord_io.call(message.edit, view=view, attachments=files)
             log.info("Updated the core status")
         # there is one message; the others are the pictures by system from before
         for message, _ in posted:
